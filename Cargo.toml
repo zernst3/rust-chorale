@@ -5,7 +5,7 @@ members = ["chorale-core", "chorale-dioxus", "chorale-derive", "chorale-leptos",
 [workspace.package]
 version = "0.2.3"
 edition = "2021"
-authors = ["Zachary Ernst <zernst3@gmail.com>"]
+authors = ["Cantus Works (Zachary Ernst) <zachary.ernst@cantusworks.com>"]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/zernst3/rust-chorale"
 homepage = "https://github.com/zernst3/rust-chorale"
