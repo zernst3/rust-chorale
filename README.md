@@ -1,5 +1,7 @@
 # Chorale
 
+*by Cantus Works*
+
 A framework-agnostic, type-safe data-table library for Rust. Ships with
 a Dioxus adapter and a Leptos adapter; adapters for Yew and Sycamore are
 planned for future releases. Inspired by
