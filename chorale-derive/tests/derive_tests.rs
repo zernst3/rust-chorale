@@ -493,7 +493,7 @@ fn static_chorale_columns_unchanged_by_data_aware_additions() {
     let FilterKind::MultiSelect { options } = &find(&cols, "department").filter else {
         panic!("expected MultiSelect on department");
     };
-    assert!(options.is_empty());
+    assert_eq!(options.as_slice(), []);
 }
 
 // ---------------------------------------------------------------------------
