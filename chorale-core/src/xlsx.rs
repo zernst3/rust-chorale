@@ -377,7 +377,7 @@ mod xlsx_impl {
         fn to_xlsx_returns_non_empty_bytes() {
             let state = make_state();
             let bytes = to_xlsx(&state, &XlsxOptions::default()).unwrap();
-            assert!(!bytes.is_empty());
+            assert_ne!(bytes, [] as [u8; 0]);
         }
 
         #[test]
@@ -402,7 +402,7 @@ mod xlsx_impl {
         fn to_xlsx_empty_state_returns_bytes() {
             let state: TableState<Row> = TableState::new(vec![], make_columns());
             let bytes = to_xlsx(&state, &XlsxOptions::default()).unwrap();
-            assert!(!bytes.is_empty());
+            assert_ne!(bytes, [] as [u8; 0]);
         }
 
         #[test]
@@ -413,7 +413,7 @@ mod xlsx_impl {
                 ..Default::default()
             };
             let bytes = to_xlsx(&state, &opts).unwrap();
-            assert!(!bytes.is_empty());
+            assert_ne!(bytes, [] as [u8; 0]);
         }
 
         #[test]
@@ -424,7 +424,7 @@ mod xlsx_impl {
                 ..Default::default()
             };
             let bytes = to_xlsx(&state, &opts).unwrap();
-            assert!(!bytes.is_empty());
+            assert_ne!(bytes, [] as [u8; 0]);
         }
 
         #[test]
@@ -434,7 +434,7 @@ mod xlsx_impl {
             let state = make_state();
             let state = set_filter(&state, col_name(), Some(FilterValue::Text("Alice".into())));
             let bytes = to_xlsx(&state, &XlsxOptions::default()).unwrap();
-            assert!(!bytes.is_empty());
+            assert_ne!(bytes, [] as [u8; 0]);
             // Filtered state produces bytes (1 data row + header)
         }
 
@@ -445,7 +445,7 @@ mod xlsx_impl {
             let rows = filtered_sorted_rows(&state);
             let bytes = to_xlsx(&state, &XlsxOptions::default()).unwrap();
             // Both should include the same number of data rows
-            assert!(!bytes.is_empty());
+            assert_ne!(bytes, [] as [u8; 0]);
             assert_eq!(rows.len(), 3);
         }
     }
