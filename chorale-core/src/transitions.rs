@@ -1863,7 +1863,7 @@ mod tests {
         let s = toggle_sort(&s, col_name(), SortAction::Replace);
         let s = toggle_sort(&s, col_name(), SortAction::Replace);
         let s2 = toggle_sort(&s, col_name(), SortAction::Replace);
-        assert!(s2.sort.is_empty());
+        assert_eq!(s2.sort, [] as [crate::types::SortState; 0]);
     }
 
     #[test]
@@ -1915,7 +1915,7 @@ mod tests {
         let s = toggle_sort(&s, col_name(), SortAction::Append);
         let s = toggle_sort(&s, col_name(), SortAction::Append); // → Desc
         let s2 = toggle_sort(&s, col_name(), SortAction::Append); // → removed
-        assert!(s2.sort.is_empty());
+        assert_eq!(s2.sort, [] as [crate::types::SortState; 0]);
     }
 
     #[test]
@@ -1966,7 +1966,7 @@ mod tests {
     fn remove_sort_is_noop_if_not_sorted() {
         let s = make_state();
         let s2 = remove_sort(&s, col_name());
-        assert!(s2.sort.is_empty());
+        assert_eq!(s2.sort, [] as [crate::types::SortState; 0]);
     }
 
     #[test]
@@ -1975,7 +1975,7 @@ mod tests {
         let s = toggle_sort(&s, col_name(), SortAction::Append);
         let s = toggle_sort(&s, col_score(), SortAction::Append);
         let s2 = clear_sort(&s);
-        assert!(s2.sort.is_empty());
+        assert_eq!(s2.sort, [] as [crate::types::SortState; 0]);
     }
 
     #[test]
@@ -2101,9 +2101,9 @@ mod tests {
         let s = make_state();
         let id = s.rows[0].0;
         let s2 = set_selection(&s, id, true);
-        assert!(!s2.selection.is_empty());
+        assert_ne!(s2.selection, [] as [crate::types::RowId; 0]);
         let s3 = set_selection(&s2, id, false);
-        assert!(s3.selection.is_empty());
+        assert_eq!(s3.selection, [] as [crate::types::RowId; 0]);
     }
 
     // ---- toggle_select_all -------------------------------------------------
@@ -2120,7 +2120,7 @@ mod tests {
         let s = make_state();
         let s = toggle_select_all(&s); // select all
         let s2 = toggle_select_all(&s); // deselect all
-        assert!(s2.selection.is_empty());
+        assert_eq!(s2.selection, [] as [crate::types::RowId; 0]);
     }
 
     // ---- select_all_visible_page / select_all_filtered / deselect_all_visible_page / deselect_all ---
@@ -2164,7 +2164,7 @@ mod tests {
         let s = select_all_filtered(&s);
         assert_eq!(s.selection.len(), 3);
         let s2 = deselect_all(&s);
-        assert!(s2.selection.is_empty());
+        assert_eq!(s2.selection, [] as [crate::types::RowId; 0]);
     }
 
     // ---- set_page ----------------------------------------------------------
@@ -2404,7 +2404,7 @@ mod tests {
         assert_eq!(s2.row_heights.get(&3), Some(&55.5));
         // All other fields unchanged.
         assert_eq!(s2.rows.len(), s.rows.len());
-        assert!(s2.sort.is_empty());
+        assert_eq!(s2.sort, [] as [crate::types::SortState; 0]);
     }
 
     #[test]
@@ -2801,7 +2801,7 @@ mod tests {
     fn set_column_order_empty_is_definition_order() {
         let s = make_order_state();
         let s2 = set_column_order(&s, vec![]).unwrap();
-        assert!(s2.column_order.is_empty());
+        assert_eq!(s2.column_order, [] as [crate::types::ColumnId; 0]);
     }
 
     #[test]
@@ -2853,9 +2853,9 @@ mod tests {
     fn reset_column_order_clears_vec() {
         let s = make_order_state();
         let s2 = set_column_order(&s, vec![col_b(), col_a(), col_c()]).unwrap();
-        assert!(!s2.column_order.is_empty());
+        assert_ne!(s2.column_order, [] as [crate::types::ColumnId; 0]);
         let s3 = reset_column_order(&s2);
-        assert!(s3.column_order.is_empty());
+        assert_eq!(s3.column_order, [] as [crate::types::ColumnId; 0]);
     }
 
     #[test]
@@ -3034,7 +3034,7 @@ mod tests {
         let s = make_grouped_state();
         let s = set_grouping(&s, vec![col_name()]);
         let s2 = set_grouping(&s, vec![]);
-        assert!(s2.grouping.is_empty());
+        assert_eq!(s2.grouping, [] as [crate::types::ColumnId; 0]);
     }
 
     #[test]
@@ -3141,7 +3141,7 @@ mod tests {
         let s = make_state();
         let s2 = start_range_selection(&s, 0, col_name());
         let s3 = extend_range_to(&s2, 1, col_score());
-        assert!(!s3.range_selection.is_empty());
+        assert_ne!(s3.range_selection, [] as [crate::range::RangeSelection; 0]);
         let s4 = set_active_cell(&s3, 0, col_name()).unwrap();
         assert!(
             s4.range_selection.is_empty(),
@@ -3376,7 +3376,7 @@ mod tests {
         // Start with a multi-cell range, then arrow-down.
         let s = start_range_selection(&make_state(), 0, col_name());
         let s = extend_range_to(&s, 2, col_score());
-        assert!(s.range_selection[0].anchor != s.range_selection[0].focus);
+        assert_ne!(s.range_selection[0].anchor, s.range_selection[0].focus);
         let s2 = move_active_cell(&s, NavDirection::Down);
         assert_range_collapsed_to_active(&s2);
     }
@@ -3530,7 +3530,7 @@ mod tests {
     fn clear_range_selection_empties_vec() {
         let s = start_range_selection(&make_state(), 0, col_name());
         let s2 = clear_range_selection(&s);
-        assert!(s2.range_selection.is_empty());
+        assert_eq!(s2.range_selection, [] as [crate::range::RangeSelection; 0]);
     }
 
     #[test]
@@ -3538,7 +3538,7 @@ mod tests {
         let s = make_state();
         let s2 = clear_range_selection(&s);
         let s3 = clear_range_selection(&s2);
-        assert!(s3.range_selection.is_empty());
+        assert_eq!(s3.range_selection, [] as [crate::range::RangeSelection; 0]);
     }
 
     // ── Item MD-A: toggle_row_expansion ──────────────────────────────────────
@@ -3603,7 +3603,7 @@ mod tests {
 
         assert_eq!(s2.rows.len(), 2);
         assert_eq!(s2.rows[0].1.name, "X");
-        assert!(s2.selection.is_empty());
+        assert_eq!(s2.selection, [] as [crate::types::RowId; 0]);
         assert!(s2.expanded_rows.is_empty());
         assert!(s2.editing.is_none());
         assert!(s2.active_cell.is_none());

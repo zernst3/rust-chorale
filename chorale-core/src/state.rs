@@ -378,9 +378,9 @@ mod tests {
         assert_eq!(s.row_height, 40.0);
         assert_eq!(s.viewport_height, 500.0);
         assert_eq!(s.buffer_rows, 3);
-        assert!(s.sort.is_empty());
+        assert_eq!(s.sort, [] as [crate::types::SortState; 0]);
         assert!(s.filters.is_empty());
-        assert!(s.selection.is_empty());
+        assert_eq!(s.selection, [] as [crate::types::RowId; 0]);
     }
 
     // ---- total_pages -------------------------------------------------------

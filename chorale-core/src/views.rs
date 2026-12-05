@@ -1866,7 +1866,10 @@ mod tests {
         s.pagination_mode = PaginationMode::InfiniteScroll;
         s.loaded_row_count = 0;
         let view = visible_view(&s);
-        assert!(view.is_empty());
+        assert_eq!(
+            view,
+            [] as [crate::views::RenderRow<crate::views::tests::R>; 0]
+        );
     }
 
     #[test]
