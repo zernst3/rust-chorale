@@ -451,11 +451,26 @@ pub fn Table<TRow: Clone + PartialEq + 'static>(
     ///
     /// In `GroupedPaginationMode::Virtualized` the header row is given a
     /// fixed `height` of `row_height` px and the content span clips, so host
-    /// content must fit one row height. A `Callback` may capture host
-    /// signals and callbacks. Build it with `use_callback` so its identity is
-    /// stable across renders. Focus outlines inside host content may clip in
-    /// virtualized mode. The header controls are focusable, reached by click,
-    /// or Shift+Tab from below, then Tab moves among the header controls
+    /// content must fit one row height: a header's visible height is pinned to
+    /// `row_height` (40 px by default), and a taller host element is cut off,
+    /// not grown into. A `Callback` may capture host signals and callbacks.
+    /// Build it with `use_callback` so its identity is stable across renders.
+    ///
+    /// **No hooks in the renderer.** It runs inside `Table`'s scope, once per
+    /// visible header, so calling `use_signal`, `use_memo` or any other hook in
+    /// it is unsound (the hook order changes as headers scroll in and out).
+    /// Put stateful UI, such as a "Why?" popover, in a `#[component]` that the
+    /// renderer returns, so the state lives in that component's own scope.
+    ///
+    /// **Read signals inside the callback.** With `use_callback` the props of
+    /// `Table` compare equal across renders, so `Table` re-renders a header
+    /// only when a signal read inside the callback changes. A value captured by
+    /// copy when the callback was built goes stale; read the signal in the
+    /// callback body instead.
+    ///
+    /// Focus outlines inside host content may clip in
+    /// virtualized mode. The header controls are focusable. They are reached by
+    /// click or Shift+Tab from below, then Tab moves among the header controls
     /// (selection checkbox, chevron, host controls); Tab from a grid cell does
     /// not enter the header, and each header adds its own tab stops. After a
     /// click on a button inside the host content, focus stays there and every
@@ -578,7 +593,8 @@ pub fn Table<TRow: Clone + PartialEq + 'static>(
     // PERF-1: Two-level memo to decouple the expensive pipeline from scroll.
     //
     // view_key tracks only the fields that affect visible_view output:
-    // page, page_size, sort, filters, and row count. When scroll_top (or
+    // page, page_size, sort, filters, grouping (including grouped
+    // pagination mode), and row count. When scroll_top (or
     // viewport_height, row_height, column_widths, selection) changes, this
     // key runs but returns the same tuple → Dioxus PartialEq short-circuits
     // → the view memo does NOT re-run the filter+sort+paginate pipeline.
@@ -601,6 +617,11 @@ pub fn Table<TRow: Clone + PartialEq + 'static>(
             s.grouping.clone(),
             s.collapsed_groups.clone(),
             s.expanded_rows.clone(),
+            // grouped_pagination picks between the paged and the full grouped
+            // view. set_grouped_pagination zeroes `page`, so a switch made on
+            // page 0 changes nothing else in this tuple and the memo would
+            // keep serving the other mode's view.
+            s.grouped_pagination,
             // data_generation bumps every time update_row mutates row
             // content. Without this in the tuple, cell edits land in
             // state.rows but the view memo's PartialEq short-circuits
@@ -628,17 +649,27 @@ pub fn Table<TRow: Clone + PartialEq + 'static>(
     // and snaps the native scrollTop to match — without it, the browser
     // would keep showing the previous page's scroll position and the user
     // would see blank `bottom_pad` until they manually scrolled.
-    let page_memo = use_memo(move || sig.read().page);
+    let page_memo = use_memo(move || {
+        let s = sig.read();
+        (s.page, s.grouped_pagination)
+    });
     let scroll_id_for_effect = scroll_id.clone();
-    let prev_page = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(None::<usize>)));
+    let prev_page = use_hook(|| {
+        std::rc::Rc::new(std::cell::Cell::new(
+            None::<(usize, chorale_core::GroupedPaginationMode)>,
+        ))
+    });
     use_effect(move || {
         let page = *page_memo.read();
-        // Peek, not read: only a page change re-runs the effect. The saved offset
+        // Peek, not read: only a page or grouped-pagination mode change re-runs
+        // the effect. A mode switch made on page 0 changes no page, yet
+        // `set_grouped_pagination` zeroes `scroll_top` in state, so the DOM
+        // offset has to follow. The saved offset
         // applies on mount only; a later page change always lands at the top, even
         // if a late scroll event or a host write through `handle.signal()` left a
         // stale `scroll_top` in state.
         let saved = sig.peek().scroll_top;
-        let target = page_scroll_target(prev_page.get(), page, saved);
+        let target = page_scroll_target(prev_page.get(), &page, saved);
         prev_page.set(Some(page));
         if let Some(top) = target {
             dioxus::document::eval(&sync_scroll_js(&scroll_id_for_effect, top));
@@ -3086,12 +3117,12 @@ fn focus_element_js(id: &str) -> String {
 }
 
 /// What the page effect writes to the DOM `scrollTop`: the saved offset on the
-/// first run (mount), a literal 0 on a later page change, nothing when the page
-/// did not change.
-fn page_scroll_target(prev_page: Option<usize>, page: usize, saved: f64) -> Option<f64> {
-    match prev_page {
+/// first run (mount), a literal 0 on a later change of the key (the page and the
+/// grouped-pagination mode), nothing when the key did not change.
+fn page_scroll_target<K: PartialEq>(prev: Option<K>, current: &K, saved: f64) -> Option<f64> {
+    match prev {
         None => Some(saved),
-        Some(p) if p == page => None,
+        Some(p) if p == *current => None,
         Some(_) => Some(0.0),
     }
 }
@@ -3112,11 +3143,12 @@ fn sync_scroll_js(scroll_id: &str, scroll_top: f64) -> String {
 }
 
 /// Whether the group chevron button swallows this key. Only the keys that
-/// activate it or move focus away; the rest reach the grid so arrows and
+/// activate it or move focus away, plus F2, which would otherwise start an edit
+/// on the active cell; the rest reach the grid so arrows and
 /// Ctrl+C / Ctrl+A keep working after a chevron click leaves focus on it.
 fn chevron_keydown_stops(key: &Key) -> bool {
     match key {
-        Key::Enter | Key::Tab => true,
+        Key::Enter | Key::Tab | Key::F2 => true,
         Key::Character(c) => c == " ",
         _ => false,
     }
@@ -3367,10 +3399,15 @@ fn group_header_tr<TRow: Clone + PartialEq + 'static>(
         };
         // Virtualized: the content span clips so host content cannot grow the row
         // (the scroll math assumes one fixed row height).
+        // The cap sits a little under the row height and the line height is
+        // fixed, because a td's height is only a minimum: a full-height inline
+        // box plus the line's own leading would push the row taller.
         let content_style = if virtualized {
+            let max_height = (row_height - 4.0).max(0.0);
             format!(
                 "display: inline-block; vertical-align: middle; max-width: calc(100% - 1.5rem); \
-                 max-height: {row_height}px; overflow: hidden; white-space: nowrap;"
+                 max-height: {max_height}px; line-height: 1.25; overflow: hidden; \
+                 white-space: nowrap;"
             )
         } else {
             "display: inline-block; vertical-align: middle;".to_owned()
@@ -3379,22 +3416,18 @@ fn group_header_tr<TRow: Clone + PartialEq + 'static>(
         let fixed_td = if virtualized {
             format!(
                 "height: {row_height}px; box-sizing: border-box; white-space: nowrap; \
-                 padding-block: 0;"
+                 padding-block: 0; line-height: 1.25;"
             )
         } else {
             String::new()
         };
         let expanded = if is_collapsed { "false" } else { "true" };
         let toggle_key = key.clone();
-        // Accessible names: the chevron falls back to "Group" for an empty label;
-        // the group checkbox is named after the group.
-        let chevron_label = if label.is_empty() {
-            "Group"
-        } else {
-            label.as_str()
-        }
-        .to_owned();
-        let checkbox_label = format!("Select group {label}");
+        // Accessible names: the host's visible label is usually the bare group
+        // label, so the chevron says what it does. An empty label drops the
+        // trailing space for both controls.
+        let chevron_label = group_control_name("Toggle group", &label);
+        let checkbox_label = group_control_name("Select group", &label);
         // DOM id so the chevron can focus itself on click (Safari and macOS
         // Firefox do not focus a button on click).
         let tg_id = group_toggle_dom_id(kb_id, &key.to_string());
@@ -3525,14 +3558,16 @@ fn group_header_tr<TRow: Clone + PartialEq + 'static>(
     }
 }
 
-/// Return keyboard focus to the table's keyboard container (the
-/// `tabindex="0"` div that owns the grid-level keydown handler).
-///
-/// Editors call this after a keyboard-initiated commit/cancel: the editor
-/// element is about to unmount, and removing a focused element does NOT fire
-/// blur — the browser silently drops focus to `<body>`, so arrow keys would
-/// scroll the page instead of navigating cells. Deliberately NOT called from
-/// onblur — blur is an intentional click-away and must not steal focus back.
+/// Accessible name of a group header control: `"{action} {label}"`, or just
+/// `"{action}"` when the label is empty (no trailing space).
+fn group_control_name(action: &str, label: &str) -> String {
+    if label.is_empty() {
+        action.to_owned()
+    } else {
+        format!("{action} {label}")
+    }
+}
+
 /// DOM id of a group header's chevron button. Scoped by the table-unique `kb_id`
 /// so two tables (or a nested sub-table) with the same group keys never share an
 /// id, and suffixed with an FNV-1a hash of the raw key so keys that sanitize alike
@@ -3548,6 +3583,14 @@ fn group_toggle_dom_id(kb_id: &str, key: &str) -> String {
     format!("{kb_id}-tg-{sanitized}-{hash:x}")
 }
 
+/// Return keyboard focus to the table's keyboard container (the
+/// `tabindex="0"` div that owns the grid-level keydown handler).
+///
+/// Editors call this after a keyboard-initiated commit/cancel: the editor
+/// element is about to unmount, and removing a focused element does NOT fire
+/// blur — the browser silently drops focus to `<body>`, so arrow keys would
+/// scroll the page instead of navigating cells. Deliberately NOT called from
+/// onblur — blur is an intentional click-away and must not steal focus back.
 fn refocus_keyboard_container(kb_id: &str) {
     dioxus::document::eval(&format!(
         "var el=document.getElementById('{kb_id}');if(el)el.focus();"
@@ -5496,7 +5539,8 @@ mod tests {
             ..SsrCfg::default()
         });
         let body = tbody(&html);
-        assert!(body.contains("aria-label=\"g0\""), "{body}");
+        assert!(body.contains("aria-label=\"Toggle group g0\""), "{body}");
+        assert!(!body.contains("aria-label=\"g0\""), "{body}");
         assert!(body.contains("aria-label=\"Select group g0\""), "{body}");
         assert!(body.contains("aria-label=\"Select group g1\""), "{body}");
         assert_eq!(
@@ -5504,15 +5548,18 @@ mod tests {
             2,
             "{body}"
         );
-        // Empty label: the chevron falls back to "Group".
+        // Empty label: both controls drop the label and the trailing space.
         let (html, _) = render_ssr_cfg(SsrCfg {
             collapse_first: true,
             host: true,
+            selection: true,
             empty_label: true,
             ..SsrCfg::default()
         });
         let body = tbody(&html);
-        assert!(body.contains("aria-label=\"Group\""), "{body}");
+        assert!(body.contains("aria-label=\"Toggle group\""), "{body}");
+        assert!(body.contains("aria-label=\"Select group\""), "{body}");
+        assert!(!body.contains("aria-label=\"Select group \""), "{body}");
         assert!(!body.contains("aria-label=\"\""), "{body}");
         // The default (None) markup carries none of these.
         let (html, _) = render_ssr_cfg(SsrCfg {
@@ -5628,7 +5675,8 @@ mod tests {
     }
 
     #[test]
-    fn chevron_stops_only_enter_space_tab() {
+    fn chevron_stops_only_enter_space_tab_and_f2() {
+        assert!(super::chevron_keydown_stops(&Key::F2));
         assert!(super::chevron_keydown_stops(&Key::Enter));
         assert!(super::chevron_keydown_stops(&Key::Tab));
         assert!(super::chevron_keydown_stops(&Key::Character(" ".into())));
@@ -5675,7 +5723,13 @@ mod tests {
         assert!(body.contains(&format!(
             "height: {row_height}px; box-sizing: border-box; white-space: nowrap; padding-block: 0;"
         )));
-        assert!(body.contains(&format!("max-height: {row_height}px; overflow: hidden;")));
+        // The cap sits under the row height and the line height is fixed, so
+        // the row cannot grow.
+        let max_height = row_height - 4.0;
+        assert!(body.contains(&format!(
+            "max-height: {max_height}px; line-height: 1.25; overflow: hidden;"
+        )));
+        assert!(body.contains("padding-block: 0; line-height: 1.25;"));
         assert!(body.contains("max-width: calc(100% - 1.5rem);"));
         assert!(!body.contains("max-width: 90%"));
         let (flat, _) = render_ssr(true, false, true);
@@ -5685,15 +5739,102 @@ mod tests {
         assert!(!tbody(&flat).contains("overflow: hidden"));
     }
 
+    thread_local! {
+        /// Handle of the table built by `mode_switch_app`, so a test can drive it.
+        static MODE_SWITCH_HANDLE: std::cell::RefCell<Option<crate::UseTableHandle<R>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    /// 120 single-row groups, page size 5, default `DataRowsOnly` pagination.
+    fn mode_switch_app() -> Element {
+        let table = crate::use_table(|| {
+            let rows: Vec<(RowId, R)> = (0..120)
+                .map(|i| {
+                    (
+                        RowId::new(),
+                        R {
+                            name: format!("g{i:03}"),
+                            score: i,
+                        },
+                    )
+                })
+                .collect();
+            let columns = vec![ColumnDef::new(ColumnId("name"), "Name", |r: &R| {
+                CellValue::Text(r.name.clone())
+            })];
+            let mut s = TableState::new(rows, columns);
+            s.grouping = vec![ColumnId("name")];
+            s.page_size = 5;
+            s.viewport_height = 400.0;
+            s
+        });
+        MODE_SWITCH_HANDLE.with(|h| *h.borrow_mut() = Some(table));
+        rsx! { super::Table::<R> { handle: table } }
+    }
+
+    fn header_count(dom: &VirtualDom) -> usize {
+        dioxus_ssr::render(dom)
+            .matches("class=\"chorale-group-header\"")
+            .count()
+    }
+
+    /// Switch the grouped-pagination mode through the handle, then re-render.
+    fn switch_mode(dom: &mut VirtualDom, mode: chorale_core::GroupedPaginationMode) {
+        dom.in_runtime(|| {
+            let handle = MODE_SWITCH_HANDLE.with(|h| *h.borrow());
+            let Some(handle) = handle else {
+                panic!("handle not captured")
+            };
+            handle.set_grouped_pagination(mode);
+        });
+        dom.render_immediate_to_vec();
+    }
+
+    #[test]
+    fn set_grouped_pagination_on_page_zero_redraws_the_grouped_view() {
+        use chorale_core::GroupedPaginationMode::{DataRowsOnly, Virtualized};
+        let mut dom = VirtualDom::new(mode_switch_app);
+        dom.rebuild_to_vec();
+        // DataRowsOnly, page 0: one page of data rows, so five headers.
+        assert_eq!(header_count(&dom), 5);
+        // To Virtualized while already on page 0: page and key tuple are
+        // unchanged, so only the mode can invalidate the cached view.
+        switch_mode(&mut dom, Virtualized);
+        assert!(
+            header_count(&dom) > 5,
+            "Virtualized must window past the first page, got {}",
+            header_count(&dom)
+        );
+        assert!(
+            header_count(&dom) < 120,
+            "Virtualized must window, not render every group, got {}",
+            header_count(&dom)
+        );
+        // And back: the view is paged again.
+        switch_mode(&mut dom, DataRowsOnly);
+        assert_eq!(header_count(&dom), 5);
+    }
+
     #[test]
     fn page_scroll_target_saved_on_mount_zero_on_page_change() {
+        use chorale_core::GroupedPaginationMode::{DataRowsOnly, Virtualized};
         // Mount: restore the saved offset.
-        assert_eq!(super::page_scroll_target(None, 0, 240.0), Some(240.0));
+        assert_eq!(super::page_scroll_target(None, &0, 240.0), Some(240.0));
         // Later page change: literal 0 even when state still holds an old offset.
-        assert_eq!(super::page_scroll_target(Some(0), 1, 240.0), Some(0.0));
-        assert_eq!(super::page_scroll_target(Some(3), 2, 99.0), Some(0.0));
+        assert_eq!(super::page_scroll_target(Some(0), &1, 240.0), Some(0.0));
+        assert_eq!(super::page_scroll_target(Some(3), &2, 99.0), Some(0.0));
         // Same page: no write.
-        assert_eq!(super::page_scroll_target(Some(1), 1, 240.0), None);
+        assert_eq!(super::page_scroll_target(Some(1), &1, 240.0), None);
+        // The key also carries the grouped-pagination mode: a switch on page 0
+        // is a change, and the DOM goes to 0.
+        assert_eq!(
+            super::page_scroll_target(Some((0, DataRowsOnly)), &(0, Virtualized), 240.0),
+            Some(0.0)
+        );
+        assert_eq!(
+            super::page_scroll_target(Some((0, Virtualized)), &(0, Virtualized), 240.0),
+            None
+        );
     }
 
     #[test]
