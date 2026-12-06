@@ -85,8 +85,8 @@ every level.
 
 When `group_header_renderer` is set, the group chevron is a real
 `<button class="chorale-group-toggle">` and the header row no longer toggles on
-click. The header controls are focusable, reached by click, or `Shift+Tab` from
-below; `Tab` does NOT enter a header from a grid cell. Once focus is inside,
+click. The header controls are focusable. They are reached by click or `Shift+Tab`
+from below; `Tab` does NOT enter a header from a grid cell. Once focus is inside,
 `Tab` and `Shift+Tab` move natively among the header controls, left to right.
 Each header adds its own tab stops (checkbox, chevron and every focusable host
 element):
@@ -96,8 +96,8 @@ element):
 3. Each focusable element the host renders (selects, buttons, inputs), in DOM
    order.
 
-Keys pressed inside the host content or on the checkbox, and `Enter`, `Space`
-and `Tab` on the chevron, do not reach the grid's key handler, so they never
+Keys pressed inside the host content or on the checkbox, and `Enter`, `Space`,
+`Tab` and `F2` on the chevron, do not reach the grid's key handler, so they never
 move the active cell or start an edit. Other keys on the chevron (arrows,
 `Ctrl+C`, `Ctrl+A`) still reach the grid, and focus moves back to the grid's
 keyboard container first, so a header that scrolls out of the virtualized

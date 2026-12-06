@@ -385,7 +385,8 @@ then **Group header content**. Not available in `leptos-qa-harness`.
 2. Click the header row background or the label text. The group does NOT
    collapse (no row-level click toggle).
 3. Click the `▼` chevron: the group collapses; click `▶`: it expands. The
-   chevron is a button (`aria-expanded` follows the state).
+   chevron is a button named "Toggle group {role}" (`aria-expanded` follows
+   the state), and `F2` on it does not start a cell edit.
 4. Click the `Toggle (n)` button: the group toggles (host calls
    `handle.toggle_group`).
 5. Click the chevron (it focuses itself, including in Safari and macOS
@@ -398,9 +399,19 @@ then **Group header content**. Not available in `leptos-qa-harness`.
    `Ctrl+A` do nothing until a data cell is clicked.
 6. Focus the select and press arrow keys, letters, `Enter`: the grid's active
    cell and selection do not move (the content span stops `keydown`).
-7. Switch **Grouped pagination** to `Virtualized`: every header row keeps the
-   same fixed height and content never grows the row (focus outlines inside
-   host content may clip).
+7. With **Grouping & Aggregation** and **Group header content** on and
+   **Grouped pagination** at `DataRowsOnly`, stay on page 1 and note the page
+   controls and the 8 role headers (Engineer, Designer, Manager, Analyst,
+   Director, Coordinator, Developer, Architect). Switch **Grouped pagination**
+   to `Virtualized` without changing the page. Expected: the page controls
+   disappear, the scroll area becomes far taller than one page (about 400,000
+   px, which is 10,018 rows of 40 px) and scrolling from top to bottom passes
+   exactly 8 group headers, one per role, with all 10,010 rows between them.
+   Every header row keeps the same fixed height and content never grows the
+   row (focus outlines inside host content may clip). Switch back to
+   `DataRowsOnly`: the page controls return and one page of rows shows again.
+   The check for the page 0 redraw is the page controls and the scroll height,
+   because the number of headers is 8 in both modes.
 
 **Edge cases:**
 - Toggle **Group header content** off: headers return to the default look and

@@ -255,6 +255,8 @@ items land via opt-in props or transitions; nothing was removed.
 | **Custom cell renderers** + `RenderKind::Badge` | ✅ | ✅ |
 | **Row-aware cell renderers** (full row + value) | — | ✅ |
 | **Row click callback** (`on_row_click`) | — | ✅ |
+| **Custom group-header content** (`group_header_renderer`, Dioxus) | — | ✅ |
+| **Grouped pagination mode** through the handle (`set_grouped_pagination`) | — | ✅ |
 | **CSV export** (RFC 4180) | ✅ | ✅ |
 | **XLSX export** via `ExportXlsxButton` (feature = `"xlsx"`) | — | ✅ |
 | **User-overridable `Labels`** (i18n) | — | ✅ |
@@ -297,6 +299,34 @@ items land via opt-in props or transitions; nothing was removed.
 - **Row click.** `on_row_click: Option<Callback<RowId>>` for whole-row
   navigation (detail pages, modals). Plain clicks only; modifier clicks
   stay range-selection. Default `None`.
+- **Group header content (Dioxus).** `group_header_renderer:
+  Option<Callback<GroupHeaderContext, Element>>` replaces the label, row
+  count and aggregates of every group header with your own element, such as a
+  select or a button. Chorale keeps the `<tr>`, the selection checkbox, the
+  indentation and a chevron `<button>` (`aria-expanded`, named "Toggle group
+  {label}"). With a renderer set the row click does not toggle the group, so
+  call `handle.toggle_group(ctx.key.clone())` from your own control. Build the
+  callback with `use_callback`, read signals inside it, and do not call hooks
+  in it (put stateful UI in a `#[component]` it returns). In `Virtualized`
+  mode a header is pinned to `row_height`. Default `None` renders the
+  built-in header.
+
+  ```rust
+  let header = use_callback(move |ctx: GroupHeaderContext| {
+      rsx! { strong { "{ctx.label}" } " ({ctx.row_count})" }
+  });
+  rsx! { Table::<Row> { handle: table, group_header_renderer: header } }
+  ```
+- **Grouped pagination through the handle.** `handle.set_grouped_pagination(mode)`
+  switches `GroupedPaginationMode` between `DataRowsOnly` (default, pages data
+  rows) and `Virtualized` (scrolls the whole grouped tree) without writing the
+  state signal. It resets `page` and `scroll_top` to 0 and keeps the
+  collapsed groups and the grouping columns. The core transition is
+  `set_grouped_pagination(&state, mode)`.
+
+  ```rust
+  table.set_grouped_pagination(GroupedPaginationMode::Virtualized);
+  ```
 - **Column visibility toolbar.** Toggle any column on or off at runtime.
 - **Column resize.** Drag the right edge of any header. Widths persist in
   `TableState::column_widths`.
@@ -394,7 +424,7 @@ Framework-agnostic state plus pure functions over it. Zero UI dependencies
 | `column` | `ColumnDef<TRow>`, `RenderKind`, `FilterKind`, `BadgeVariantMap`, `EditorKind`, `FrozenSide`, `AggregatorKind` |
 | `types` | `CellValue`, `FilterValue`, `SortState`, `RowId`, `ColumnId`, `Alignment`, `CurrencyCode`, `GroupKey`, `PaginationMode`, `GroupedRow`, `RangeSelection` |
 | `range` / `clipboard` | `RangeSelection`, `fill_handle_targets`, `to_clipboard_tsv`, `paste_tsv_into_range`, `ClipboardError` |
-| `transitions` | `toggle_sort`, `set_filter`, `set_page`, `set_page_size`, `set_scroll`, `set_selection`, `toggle_select_all`, `set_column_visibility`, `set_column_width`, `update_row`, `move_column`, `set_grouping`, `toggle_group`, `expand_all_groups`, `collapse_all_groups`, `set_pagination_mode`, `load_more_rows`, `start_edit`, `commit_edit`, `cancel_edit`, `toggle_row_expansion`, `collapse_all_rows`, `set_rows`, `insert_row`, `append_rows`, `remove_row`, `remove_rows`, `start_range_selection`, `clear_range_selection`, `paste_tsv_into_range`, `ensure_active_cell`, `toggle_active_row_expansion`, `set_detail_column_enabled` |
+| `transitions` | `toggle_sort`, `set_filter`, `set_page`, `set_page_size`, `set_scroll`, `set_selection`, `toggle_select_all`, `set_column_visibility`, `set_column_width`, `update_row`, `move_column`, `set_grouping`, `toggle_group`, `expand_all_groups`, `collapse_all_groups`, `set_pagination_mode`, `set_grouped_pagination`, `load_more_rows`, `start_edit`, `commit_edit`, `cancel_edit`, `toggle_row_expansion`, `collapse_all_rows`, `set_rows`, `insert_row`, `append_rows`, `remove_row`, `remove_rows`, `start_range_selection`, `clear_range_selection`, `paste_tsv_into_range`, `ensure_active_cell`, `toggle_active_row_expansion`, `set_detail_column_enabled` |
 | `views` | `visible_view`, `visible_grouped_view`, `visible_rows`, `visible_row_ids`, `visible_window`, `filtered_sorted_rows`, `to_csv`, `frozen_left_columns`, `frozen_right_columns`, `scrollable_columns`, `visible_window_variable`, `to_clipboard_tsv`, `fill_handle_targets` |
 | `labels` | `Labels` |
 | `error` | `StateError` |
@@ -416,7 +446,7 @@ Table {
     csv_export: true,
     resize_enabled: true,
     column_reorder_enabled: true,
-    // … labels, cell_renderers, row_cell_renderers, on_row_click, validate_edit, on_commit_edit, selection_toolbar
+    // … labels, cell_renderers, row_cell_renderers, on_row_click, group_header_renderer, validate_edit, on_commit_edit, selection_toolbar
 }
 ```
 

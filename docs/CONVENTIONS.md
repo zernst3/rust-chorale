@@ -108,7 +108,9 @@ Variable-row-height virtualization (measure-and-cache) is **deferred to v0.2** p
 ## PERF-1: fine-grained reactivity for the filter/sort/paginate pipeline
 
 The `view` memo in `chorale-dioxus` subscribes to a `view_key` intermediate
-memo (page, page_size, sort, filters, rows.len()) rather than the full
+memo (page, page_size, sort, filters, rows.len(), grouping, collapsed_groups,
+the grouped-pagination mode and the other fields that change `visible_view` or
+`visible_grouped_view` output) rather than the full
 `Signal<TableState>`. Scroll events, column resizes, and selection changes
 do NOT trigger the expensive filter+sort+paginate pipeline.
 
@@ -118,7 +120,10 @@ keeps the common scroll path at O(1) (only the virtual-window geometry changes).
 See `docs/perf-2026-06-04-fine-grained-reactivity.md` for full rationale.
 
 **How to apply:** when adding new fields to `TableState`, update the `view_key`
-memo in `components.rs` if the field affects `visible_view` output. Do NOT add
+memo in `components.rs` if the field affects `visible_view` or
+`visible_grouped_view` output (`grouped_pagination` is one: a mode switch made
+on page 0 changes nothing else in the tuple, so without it the memo serves the
+other mode's cached view). Do NOT add
 fields that only affect rendering or virtualization geometry (e.g. `scroll_top`,
 `viewport_height`, `column_widths`).
 
