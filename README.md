@@ -306,7 +306,7 @@ items land via opt-in props or transitions; nothing was removed.
   indentation and a chevron `<button>` (`aria-expanded`, named "Toggle group
   {label}"). With a renderer set the row click does not toggle the group, so
   call `handle.toggle_group(ctx.key.clone())` from your own control. Build the
-  callback with `use_callback`, read signals inside it, and do not call hooks
+  callback with `use_callback` and read signals inside it. Do not call hooks
   in it (put stateful UI in a `#[component]` it returns). In `Virtualized`
   mode a header is pinned to `row_height`. Default `None` renders the
   built-in header.
