@@ -463,10 +463,10 @@ pub fn Table<TRow: Clone + PartialEq + 'static>(
     /// renderer returns, so the state lives in that component's own scope.
     ///
     /// **Read signals inside the callback.** With `use_callback` the props of
-    /// `Table` compare equal across renders, so `Table` re-renders a header
-    /// only when a signal read inside the callback changes. A value captured by
-    /// copy when the callback was built goes stale; read the signal in the
-    /// callback body instead.
+    /// `Table` compare equal across renders, so host data reaches a header only
+    /// through signals read inside the callback. A value captured by copy when
+    /// the callback was built goes stale; read the signal in the callback body
+    /// instead.
     ///
     /// Focus outlines inside host content may clip in
     /// virtualized mode. The header controls are focusable. They are reached by
@@ -593,8 +593,8 @@ pub fn Table<TRow: Clone + PartialEq + 'static>(
     // PERF-1: Two-level memo to decouple the expensive pipeline from scroll.
     //
     // view_key tracks only the fields that affect visible_view output:
-    // page, page_size, sort, filters, grouping (including grouped
-    // pagination mode), and row count. When scroll_top (or
+    // page, page_size, sort, filters, grouping (including the grouped
+    // pagination mode) and row count. When scroll_top (or
     // viewport_height, row_height, column_widths, selection) changes, this
     // key runs but returns the same tuple → Dioxus PartialEq short-circuits
     // → the view memo does NOT re-run the filter+sort+paginate pipeline.
@@ -5745,6 +5745,12 @@ mod tests {
             const { std::cell::RefCell::new(None) };
     }
 
+    thread_local! {
+        /// Makes `mode_switch_app` start in Virtualized instead of DataRowsOnly.
+        static MODE_SWITCH_START_VIRTUALIZED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+    }
+
     /// 120 single-row groups, page size 5, default `DataRowsOnly` pagination.
     fn mode_switch_app() -> Element {
         let table = crate::use_table(|| {
@@ -5769,6 +5775,11 @@ mod tests {
             s
         });
         MODE_SWITCH_HANDLE.with(|h| *h.borrow_mut() = Some(table));
+        if MODE_SWITCH_START_VIRTUALIZED.with(std::cell::Cell::get) {
+            // Start in Virtualized, set before the first render reads the state.
+            table.signal().write().grouped_pagination =
+                chorale_core::GroupedPaginationMode::Virtualized;
+        }
         rsx! { super::Table::<R> { handle: table } }
     }
 
@@ -5811,6 +5822,21 @@ mod tests {
             header_count(&dom)
         );
         // And back: the view is paged again.
+        switch_mode(&mut dom, DataRowsOnly);
+        assert_eq!(header_count(&dom), 5);
+    }
+
+    #[test]
+    fn set_grouped_pagination_from_virtualized_on_page_zero_redraws_paged() {
+        use chorale_core::GroupedPaginationMode::DataRowsOnly;
+        MODE_SWITCH_START_VIRTUALIZED.with(|c| c.set(true));
+        let mut dom = VirtualDom::new(mode_switch_app);
+        dom.rebuild_to_vec();
+        // Virtualized first render: windowed past one page, not every group.
+        let windowed = header_count(&dom);
+        assert!(windowed > 5 && windowed < 120, "got {windowed}");
+        // Switch to paged with no earlier forward switch: without the key
+        // field the memo would keep serving the windowed view.
         switch_mode(&mut dom, DataRowsOnly);
         assert_eq!(header_count(&dom), 5);
     }
