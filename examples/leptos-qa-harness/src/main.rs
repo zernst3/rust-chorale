@@ -16,7 +16,7 @@ use chorale_leptos::{
     use_chorale_table, CellRenderer, CellRenderers, DetailRenderer, RowCellRenderer,
     RowCellRenderers, Table,
 };
-use leptos::prelude::{StoredValue, *};
+use leptos::prelude::*;
 use rand::{rngs::StdRng, Rng, SeedableRng};
 use std::collections::HashMap;
 use std::sync::Arc;

@@ -4467,7 +4467,10 @@ mod tests {
         let (win, slice) = compute_window_slice(&state, &view, false);
         assert_eq!(win.start_index, 0);
         assert_eq!(win.end_index, 0);
-        assert!(slice.is_empty());
+        assert_eq!(
+            slice,
+            [] as [chorale_core::RenderRow<crate::components::tests::R>; 0]
+        );
     }
 
     /// Asserts `compute_window_slice` is deterministic given the same view
@@ -4493,7 +4496,10 @@ mod tests {
         let view = visible_view(&state);
         let (win, slice) = compute_window_slice(&state, &view, false);
         assert!(win.end_index < view.len());
-        assert!(!slice.is_empty());
+        assert_ne!(
+            slice,
+            [] as [chorale_core::RenderRow<crate::components::tests::R>; 0]
+        );
     }
 
     // ---- scroll_top_to_reveal_row -------------------------------------------
@@ -5014,7 +5020,10 @@ mod tests {
         use chorale_core::TableState;
         let s: TableState<String> = TableState::new(vec![], vec![]);
         let view = visible_view(&s);
-        assert!(view.is_empty());
+        assert_eq!(
+            view,
+            [] as [chorale_core::RenderRow<std::string::String>; 0]
+        );
     }
 
     // ---- multi-sort 3+ columns ---------------------------------------------

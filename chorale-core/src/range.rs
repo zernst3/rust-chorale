@@ -597,6 +597,9 @@ mod tests {
         let mut s = state;
         s.range_selection = vec![RangeSelection::new((0, col_a()), (2, col_a()))];
         let writes = fill_handle_targets(&s, &s.range_selection[0], 1, col_a());
-        assert!(writes.is_empty());
+        assert_eq!(
+            writes,
+            [] as [(usize, crate::types::ColumnId, crate::types::CellValue); 0]
+        );
     }
 }
