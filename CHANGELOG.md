@@ -7,9 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`group_header_renderer` prop on the Dioxus `<Table>` (dioxus only).** An optional `Callback<GroupHeaderContext, Element>` that renders the content of each group header. Default `None` renders exactly what 0.2.3 did.
+  - The host element replaces the label, row count and aggregates inside `span.chorale-group-header-content`. Chorale keeps the `<tr>`, its key and class, the selection checkbox and the indentation. The host renders its own aggregates.
+  - The chevron becomes a `<button class="chorale-group-toggle" aria-expanded>` of at least 24 by 24 px. It focuses itself on click and works with Enter and Space. Its accessible name is "Toggle group {label}" ("Toggle group" when the label is empty). The group checkbox is named "Select group {label}" the same way.
+  - The row-level click toggle is not attached. A host calls `handle.toggle_group(ctx.key)`.
+  - The content span, the checkbox and the chevron's Enter, Space, Tab and F2 stop `keydown` propagation, so host selects and inputs never reach the grid's key handler. Arrows and Ctrl+C or Ctrl+A on the chevron still do, and they move focus to the grid's keyboard container first.
+  - The header controls are reached by click or Shift+Tab from below, then Tab moves among the checkbox, chevron and host controls. Each header adds tab stops, and Tab from a grid cell does not enter it.
+  - In `Virtualized` grouped mode the header row is pinned to `row_height` and the content clips, so host content must fit one row height.
+  - The prop docs say the renderer must not call hooks (put stateful UI in a `#[component]` it returns) and must read signals inside the callback, because values captured by copy go stale.
+  - New `#[non_exhaustive]` `GroupHeaderContext { key, label, depth, row_count, is_collapsed }`, re-exported from `chorale-dioxus`. `chorale-group-toggle` and `chorale-group-header-content` are a styling contract.
+- **`set_grouped_pagination(state, mode)` in `chorale-core`, and `set_grouped_pagination(mode)` on the Dioxus and Leptos handles.** Sets `GroupedPaginationMode` through the handle, so a host no longer writes the state signal directly. It resets `page` and `scroll_top` to 0 and clears the `row_heights` cache (keyed by visible-row index, which the mode changes). `collapsed_groups` and the grouping columns are left alone. `set_grouping` is different: it clears `collapsed_groups` only, and its doc comment now says so.
+
 ### Changed
 
 - Branded the project "by Cantus Works": the authors field in `Cargo.toml` and the copyright lines in `LICENSE-MIT` and `LICENSE-APACHE` now read `Cantus Works (Zachary Ernst)`, and the README carries a "by Cantus Works" line. Metadata and wording only; no code changes.
+
+### Fixed
+
+- **Switching grouped pagination on page 0 now redraws the table (dioxus and leptos).** `grouped_pagination` was missing from the memo key behind the grouped view, so a switch made while `page` was already 0 kept showing the other mode's rows: Virtualized rendered only the first page's groups, and DataRowsOnly rendered the whole unsliced tree. The mode is now part of the key in both adapters (PERF-1), and the DOM `scrollTop` is synced to 0 on the switch.
+- **`collapse_all_groups` collapses every group in the default `DataRowsOnly` paging (core).** It used to collect group keys from the current page only, so groups past that page stayed open. It now walks the full grouped tree. `expand_all_groups` was not affected.
+- **A remounted `Table` restores its saved scroll offset, and a page change always lands at the top.** On mount the page effect forced the DOM `scrollTop` to 0 while `state.scroll_top` kept the saved offset, so a table remounted with saved state showed blank spacers. It now writes the state's `scroll_top` on mount only (via the pure `sync_scroll_js` helper) and a literal 0 on every later page change. Caveat: before this release the effect always wrote 0 on mount, so a host that seeds a nonzero `scroll_top` into the state it mounts with now gets that offset on first paint. A host that writes `page` through `handle.signal()` no longer depends on `scroll_top` being 0 at that moment, as long as the DOM offset differs from 0 (a write that leaves both at 0 fires no scroll event, so a stale state offset can remain). The `set_rows` docs now say it drops selection and scroll, and that hosts patch single rows with `update_row`.
 
 ## [0.2.3] — 2026-06-17
 

@@ -514,7 +514,7 @@ fn App() -> impl IntoView {
         } else {
             GroupedPaginationMode::DataRowsOnly
         };
-        table.signal().update(|s| s.grouped_pagination = mode);
+        table.set_grouped_pagination(mode);
     });
 
     view! {

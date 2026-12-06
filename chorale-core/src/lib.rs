@@ -410,6 +410,12 @@ pub use transitions::reset_column_order;
 /// page/scroll. Switching to `Pages` clears `loaded_row_count` and resets page/scroll.
 pub use transitions::set_pagination_mode;
 
+/// Set how pagination treats group-header rows (`GroupedPaginationMode`).
+///
+/// Resets `page` and `scroll_top` to 0 and clears the `row_heights` cache;
+/// `collapsed_groups` and the grouping columns are left as they were.
+pub use transitions::set_grouped_pagination;
+
 /// Increase `loaded_row_count` by `page_size` (capped at filtered row count).
 ///
 /// Only valid in `PaginationMode::InfiniteScroll`; returns
@@ -434,6 +440,7 @@ pub use transitions::expand_all_groups;
 
 /// Collapse all groups by inserting every group header key into `collapsed_groups`.
 ///
+/// Reaches every group on every page, in either `GroupedPaginationMode`.
 /// No-op when `state.grouping` is empty.
 pub use transitions::collapse_all_groups;
 
