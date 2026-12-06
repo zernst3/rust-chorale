@@ -284,7 +284,7 @@ impl<TRow: Clone + 'static> UseTableHandle<TRow> {
     /// cache (it is keyed by visible-row index, which the mode changes);
     /// leaves `collapsed_groups` and the grouping columns as they were.
     pub fn set_grouped_pagination(&self, mode: chorale_core::GroupedPaginationMode) {
-        self.dispatch(|s| with_grouped_pagination(s, mode));
+        self.dispatch(|s| chorale_core::set_grouped_pagination(s, mode));
     }
 
     /// Toggle selection for every (filter-visible) row in a group. If the group is fully
@@ -373,41 +373,9 @@ pub fn use_table<TRow: Clone + 'static>(
     }
 }
 
-/// Pure state change behind `UseTableHandle::set_grouped_pagination`.
-fn with_grouped_pagination<TRow: Clone>(
-    state: &TableState<TRow>,
-    mode: chorale_core::GroupedPaginationMode,
-) -> TableState<TRow> {
-    let mut next = state.clone();
-    next.grouped_pagination = mode;
-    next.page = 0;
-    next.scroll_top = 0.0;
-    // `row_heights` is keyed by visible-row index, and the mode changes which
-    // rows sit at which index, so the cache is stale.
-    next.row_heights = std::collections::HashMap::new();
-    next
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn with_grouped_pagination_sets_mode_and_resets_page_and_scroll() {
-        let mut s = TableState::<String>::new(vec![], vec![]);
-        s.page = 3;
-        s.scroll_top = 480.0;
-        // Visible-index keyed cache: the mode changes which rows sit at which index.
-        s.row_heights.insert(2, 31.0);
-        let next = with_grouped_pagination(&s, chorale_core::GroupedPaginationMode::Virtualized);
-        assert_eq!(
-            next.grouped_pagination,
-            chorale_core::GroupedPaginationMode::Virtualized
-        );
-        assert_eq!(next.page, 0);
-        assert!(next.scroll_top.abs() < f64::EPSILON);
-        assert!(next.row_heights.is_empty());
-    }
 
     use chorale_core::{ColumnDef, ColumnId, PaginationMode, TableState};
 
