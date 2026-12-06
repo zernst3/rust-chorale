@@ -191,6 +191,10 @@ impl<TRow: Clone + 'static> UseTableHandle<TRow> {
 
     /// Replace the entire row set (streaming full-refresh). Drops selection,
     /// editing, expanded-rows, active-cell and range state for the old rows.
+    ///
+    /// It also drops the scroll position. A host that only changes some rows
+    /// should patch them one at a time with [`UseTableHandle::update_row`],
+    /// which keeps selection and scroll.
     pub fn set_rows(&self, rows: Vec<(RowId, TRow)>) {
         self.dispatch(|s| set_rows(s, rows));
     }
@@ -258,7 +262,9 @@ impl<TRow: Clone + 'static> UseTableHandle<TRow> {
 
     /// Set the columns to group by (outermost-first). Clears collapsed state.
     ///
-    /// Pass an empty vec to remove all grouping. Resets page and scroll.
+    /// Pass an empty vec to remove all grouping. Clears `collapsed_groups`
+    /// and nothing else: page, scroll position and `row_heights` are left as
+    /// they were.
     pub fn set_grouping(&self, columns: Vec<ColumnId>) {
         self.dispatch(|s| set_grouping(s, columns));
     }
@@ -269,6 +275,16 @@ impl<TRow: Clone + 'static> UseTableHandle<TRow> {
     #[allow(clippy::needless_pass_by_value)]
     pub fn toggle_group(&self, key: GroupKey) {
         self.dispatch(|s| toggle_group(s, &key));
+    }
+
+    /// Set how pagination treats group-header rows (`DataRowsOnly` pages data
+    /// rows only; `Virtualized` windows the whole grouped view by scroll).
+    ///
+    /// Resets `page` to 0, `scroll_top` to 0 and clears the `row_heights`
+    /// cache (it is keyed by visible-row index, which the mode changes);
+    /// leaves `collapsed_groups` and the grouping columns as they were.
+    pub fn set_grouped_pagination(&self, mode: chorale_core::GroupedPaginationMode) {
+        self.dispatch(|s| with_grouped_pagination(s, mode));
     }
 
     /// Toggle selection for every (filter-visible) row in a group. If the group is fully
@@ -357,9 +373,42 @@ pub fn use_table<TRow: Clone + 'static>(
     }
 }
 
+/// Pure state change behind `UseTableHandle::set_grouped_pagination`.
+fn with_grouped_pagination<TRow: Clone>(
+    state: &TableState<TRow>,
+    mode: chorale_core::GroupedPaginationMode,
+) -> TableState<TRow> {
+    let mut next = state.clone();
+    next.grouped_pagination = mode;
+    next.page = 0;
+    next.scroll_top = 0.0;
+    // `row_heights` is keyed by visible-row index, and the mode changes which
+    // rows sit at which index, so the cache is stale.
+    next.row_heights = std::collections::HashMap::new();
+    next
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn with_grouped_pagination_sets_mode_and_resets_page_and_scroll() {
+        let mut s = TableState::<String>::new(vec![], vec![]);
+        s.page = 3;
+        s.scroll_top = 480.0;
+        // Visible-index keyed cache: the mode changes which rows sit at which index.
+        s.row_heights.insert(2, 31.0);
+        let next = with_grouped_pagination(&s, chorale_core::GroupedPaginationMode::Virtualized);
+        assert_eq!(
+            next.grouped_pagination,
+            chorale_core::GroupedPaginationMode::Virtualized
+        );
+        assert_eq!(next.page, 0);
+        assert!(next.scroll_top.abs() < f64::EPSILON);
+        assert!(next.row_heights.is_empty());
+    }
+
     use chorale_core::{ColumnDef, ColumnId, PaginationMode, TableState};
 
     fn assert_copy<T: Copy>() {}

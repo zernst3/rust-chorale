@@ -436,6 +436,37 @@ pub fn Table<TRow: Clone + PartialEq + 'static>(
     /// render as `<tr><td colspan>` containing the returned `Element`.
     #[props(default)]
     detail_renderer: Option<Callback<TRow, Element>>,
+    /// Optional host renderer for the content of every group-header row.
+    ///
+    /// When `Some`, chorale keeps the header `<tr>` (its key, class,
+    /// selection checkbox cell and depth indentation) and replaces the label,
+    /// row count and aggregates with the returned `Element`, wrapped in
+    /// `span.chorale-group-header-content`. The collapse chevron becomes a
+    /// real `<button class="chorale-group-toggle" aria-expanded>` (activated
+    /// with Enter or Space). The row-level click toggle
+    /// is NOT attached: a host that wants its own element to collapse the
+    /// group calls `handle.toggle_group(ctx.key.clone())`. The wrapper span
+    /// stops `keydown` propagation, so keys typed in host `<select>` or
+    /// `<input>` elements never reach the grid's key handler.
+    ///
+    /// In `GroupedPaginationMode::Virtualized` the header row is given a
+    /// fixed `height` of `row_height` px and the content span clips, so host
+    /// content must fit one row height. A `Callback` may capture host
+    /// signals and callbacks. Build it with `use_callback` so its identity is
+    /// stable across renders. Focus outlines inside host content may clip in
+    /// virtualized mode. The header controls are focusable, reached by click,
+    /// or Shift+Tab from below, then Tab moves among the header controls
+    /// (selection checkbox, chevron, host controls); Tab from a grid cell does
+    /// not enter the header, and each header adds its own tab stops. After a
+    /// click on a button inside the host content, focus stays there and every
+    /// key goes to it until a data cell is clicked. In this mode the host
+    /// replaces the column aggregates in the header too, so the host renders
+    /// its own. The class names `chorale-group-toggle` and
+    /// `chorale-group-header-content` are a styling contract and will not
+    /// change in a patch release. Default `None` renders exactly what 0.2.3
+    /// did.
+    #[props(default)]
+    group_header_renderer: Option<Callback<GroupHeaderContext, Element>>,
     /// Fired with the row's [`RowId`] when a data row receives a plain
     /// (unmodified) left-click on one of its data cells. Not fired for:
     /// clicks on the selection checkbox or its cell, the detail-expander
@@ -599,12 +630,19 @@ pub fn Table<TRow: Clone + PartialEq + 'static>(
     // would see blank `bottom_pad` until they manually scrolled.
     let page_memo = use_memo(move || sig.read().page);
     let scroll_id_for_effect = scroll_id.clone();
+    let prev_page = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(None::<usize>)));
     use_effect(move || {
-        let _p = page_memo.read();
-        let id = scroll_id_for_effect.clone();
-        dioxus::document::eval(&format!(
-            "const el = document.getElementById('{id}'); if (el) el.scrollTop = 0;"
-        ));
+        let page = *page_memo.read();
+        // Peek, not read: only a page change re-runs the effect. The saved offset
+        // applies on mount only; a later page change always lands at the top, even
+        // if a late scroll event or a host write through `handle.signal()` left a
+        // stale `scroll_top` in state.
+        let saved = sig.peek().scroll_top;
+        let target = page_scroll_target(prev_page.get(), page, saved);
+        prev_page.set(Some(page));
+        if let Some(top) = target {
+            dioxus::document::eval(&sync_scroll_js(&scroll_id_for_effect, top));
+        }
     });
 
     // Column reorder cleanup: when state.column_order changes (= a drop just
@@ -1656,7 +1694,7 @@ dioxus.send(parts.join('\n'));"
                                         }
                                     }
                                     for (offset, grouped_row) in grouped_view_read[start_idx..end_idx].iter().cloned().enumerate() {
-                                        {render_grouped_row(grouped_row, start_idx + offset, effective_col_count, selection_enabled, has_detail, handle, &group_header_class, &visible_cols, row_height, &widths, variable_row_height, &cell_renderers, &row_cell_renderers, &row_class, editing_target, editing_text, edit_error, &validate_edit, on_commit_edit, &sticky_body_css, &selection_set, active_cell, &range_cells, fill_focus_cell, fill_drag_active, fill_hover, on_row_click, &kb_id)}
+                                        {render_grouped_row(grouped_row, start_idx + offset, effective_col_count, selection_enabled, has_detail, handle, &group_header_class, &visible_cols, row_height, &widths, variable_row_height, &cell_renderers, &row_cell_renderers, &row_class, editing_target, editing_text, edit_error, &validate_edit, on_commit_edit, &sticky_body_css, &selection_set, active_cell, &range_cells, fill_focus_cell, fill_drag_active, fill_hover, on_row_click, &kb_id, group_header_renderer.as_ref(), is_virtualized_grouped)}
                                     }
                                     if bottom_pad_px > 0.0 {
                                         tr {
@@ -3041,6 +3079,88 @@ fn data_tr<TRow: Clone + PartialEq + 'static>(
     }
 }
 
+/// JS that focuses the element with DOM id `id` (the chevron focuses itself on
+/// click, since Safari and macOS Firefox do not focus a button on click).
+fn focus_element_js(id: &str) -> String {
+    format!("var b=document.getElementById('{id}');if(b)b.focus();")
+}
+
+/// What the page effect writes to the DOM `scrollTop`: the saved offset on the
+/// first run (mount), a literal 0 on a later page change, nothing when the page
+/// did not change.
+fn page_scroll_target(prev_page: Option<usize>, page: usize, saved: f64) -> Option<f64> {
+    match prev_page {
+        None => Some(saved),
+        Some(p) if p == page => None,
+        Some(_) => Some(0.0),
+    }
+}
+
+/// JS that snaps the scroll container's native `scrollTop` to `scroll_top`.
+/// A remounted table passes its saved `state.scroll_top`; a page change passes a
+/// literal 0.
+fn sync_scroll_js(scroll_id: &str, scroll_top: f64) -> String {
+    // `inf` / `NaN` would format into invalid JS.
+    let scroll_top = if scroll_top.is_finite() {
+        scroll_top
+    } else {
+        0.0
+    };
+    format!(
+        "const el = document.getElementById('{scroll_id}'); if (el) el.scrollTop = {scroll_top};"
+    )
+}
+
+/// Whether the group chevron button swallows this key. Only the keys that
+/// activate it or move focus away; the rest reach the grid so arrows and
+/// Ctrl+C / Ctrl+A keep working after a chevron click leaves focus on it.
+fn chevron_keydown_stops(key: &Key) -> bool {
+    match key {
+        Key::Enter | Key::Tab => true,
+        Key::Character(c) => c == " ",
+        _ => false,
+    }
+}
+
+/// Whether a key the chevron lets through is one the grid acts on, so focus
+/// must move to the keyboard container first. Modifier-only presses (Shift,
+/// Control, Alt, Meta) are excluded: refocusing on a bare Shift would break
+/// Shift+Tab out of the chevron.
+fn chevron_keydown_refocuses(key: &Key, ctrl: bool) -> bool {
+    match key {
+        Key::ArrowDown
+        | Key::ArrowUp
+        | Key::ArrowLeft
+        | Key::ArrowRight
+        | Key::Home
+        | Key::End
+        | Key::PageUp
+        | Key::PageDown => true,
+        Key::Character(_) => ctrl,
+        _ => false,
+    }
+}
+
+/// Read-only description of one group header, passed to the host's
+/// `group_header_renderer` callback on [`Table`].
+///
+/// `#[non_exhaustive]`: fields may be added in a minor release, so hosts read
+/// it and never construct it.
+#[derive(Clone, PartialEq, Debug)]
+#[non_exhaustive]
+pub struct GroupHeaderContext {
+    /// Opaque key of the group; pass to `UseTableHandle::toggle_group`.
+    pub key: GroupKey,
+    /// Display label of the group (the grouped value, formatted).
+    pub label: String,
+    /// Nesting depth, 0 for the outermost group.
+    pub depth: usize,
+    /// Number of rows in the group.
+    pub row_count: usize,
+    /// Whether the group is currently collapsed.
+    pub is_collapsed: bool,
+}
+
 /// Dispatch a single `GroupedRow` to either `group_header_tr` or `data_tr`.
 #[allow(clippy::too_many_arguments)]
 fn render_grouped_row<TRow: Clone + PartialEq + 'static>(
@@ -3074,6 +3194,10 @@ fn render_grouped_row<TRow: Clone + PartialEq + 'static>(
     // DOM id of the table's tabindex="0" keyboard container, threaded down to
     // editor_td so editors can refocus it after a keyboard commit/cancel.
     kb_id: &str,
+    // Host renderer for group-header content and whether the grouped view is
+    // virtualized (fixed header row height).
+    group_header_renderer: Option<&Callback<GroupHeaderContext, Element>>,
+    is_virtualized_grouped: bool,
 ) -> Element {
     match grouped_row {
         GroupedRow::Header {
@@ -3096,6 +3220,7 @@ fn render_grouped_row<TRow: Clone + PartialEq + 'static>(
             selection_enabled,
             handle,
             group_header_class,
+            group_header_renderer.map(|r| (r, is_virtualized_grouped, row_height, kb_id)),
         ),
         GroupedRow::Data(row_id, row) => {
             let editing_col = editing_target
@@ -3152,7 +3277,8 @@ fn aggregator_prefix<TRow>(kind: Option<&AggregatorKind<TRow>>) -> &'static str 
 
 /// Render a single group-header `<tr>`.
 ///
-/// Clicking the row (or the toggle button) calls `toggle_group` on the handle.
+/// Clicking the row calls `toggle_group` on the handle. With a host renderer
+/// (`host`), only the chevron button toggles and the row has no click handler.
 /// Depth is expressed as left-padding on the first cell (8px per level).
 #[allow(clippy::too_many_arguments, clippy::needless_pass_by_value)]
 fn group_header_tr<TRow: Clone + PartialEq + 'static>(
@@ -3168,6 +3294,9 @@ fn group_header_tr<TRow: Clone + PartialEq + 'static>(
     selection_enabled: bool,
     handle: UseTableHandle<TRow>,
     extra_class: &str,
+    // `(renderer, virtualized, row_height, kb_id)`; `None` = default 0.2.3 markup.
+    // `kb_id` is the DOM id of the table's keyboard container.
+    host: Option<(&Callback<GroupHeaderContext, Element>, bool, f64, &str)>,
 ) -> Element {
     let indent = depth * 16;
     let toggle_icon = if is_collapsed { "\u{25b6}" } else { "\u{25bc}" };
@@ -3220,6 +3349,131 @@ fn group_header_tr<TRow: Clone + PartialEq + 'static>(
             })
         })
         .collect();
+    if let Some((renderer, virtualized, row_height, kb_id)) = host {
+        let host_el = renderer.call(GroupHeaderContext {
+            key: key.clone(),
+            label: label.clone(),
+            depth,
+            row_count,
+            is_collapsed,
+        });
+        let tr_style = if virtualized {
+            format!(
+                "background: var(--chorale-group-header-bg, #f0f4ff); font-weight: 600; \
+                 height: {row_height}px;"
+            )
+        } else {
+            "background: var(--chorale-group-header-bg, #f0f4ff); font-weight: 600;".to_owned()
+        };
+        // Virtualized: the content span clips so host content cannot grow the row
+        // (the scroll math assumes one fixed row height).
+        let content_style = if virtualized {
+            format!(
+                "display: inline-block; vertical-align: middle; max-width: calc(100% - 1.5rem); \
+                 max-height: {row_height}px; overflow: hidden; white-space: nowrap;"
+            )
+        } else {
+            "display: inline-block; vertical-align: middle;".to_owned()
+        };
+        // `height` on a <tr> is only a minimum: pin the cell too, as data cells do.
+        let fixed_td = if virtualized {
+            format!(
+                "height: {row_height}px; box-sizing: border-box; white-space: nowrap; \
+                 padding-block: 0;"
+            )
+        } else {
+            String::new()
+        };
+        let expanded = if is_collapsed { "false" } else { "true" };
+        let toggle_key = key.clone();
+        // Accessible names: the chevron falls back to "Group" for an empty label;
+        // the group checkbox is named after the group.
+        let chevron_label = if label.is_empty() {
+            "Group"
+        } else {
+            label.as_str()
+        }
+        .to_owned();
+        let checkbox_label = format!("Select group {label}");
+        // DOM id so the chevron can focus itself on click (Safari and macOS
+        // Firefox do not focus a button on click).
+        let tg_id = group_toggle_dom_id(kb_id, &key.to_string());
+        let tg_id_click = tg_id.clone();
+        let kb_id_key = kb_id.to_owned();
+        return rsx! {
+            tr {
+                key: "grp-{key}",
+                class: "{extra_class}",
+                style: "{tr_style}",
+                if selection_enabled {
+                    td {
+                        style: "padding: 0.25rem 0.5rem; width: 2.5rem; text-align: center;",
+                        input {
+                            id: "{cb_id}",
+                            r#type: "checkbox",
+                            checked: group_all,
+                            aria_label: "{checkbox_label}",
+                            // Tab must move natively among the header controls.
+                            onkeydown: move |e: KeyboardEvent| { e.stop_propagation(); },
+                            onmounted: move |_| {
+                                if group_partial {
+                                    let _ = dioxus::document::eval(&format!(
+                                        "var e=document.getElementById('{cb_id_mount}');if(e)e.indeterminate=true;"
+                                    ));
+                                }
+                            },
+                            onchange: move |_| { handle.toggle_select_group(key_for_select.clone()); },
+                        }
+                    }
+                }
+                td {
+                    colspan: "{col_count - usize::from(selection_enabled)}",
+                    style: "padding: 0.4rem 1rem 0.4rem {indent}px; \
+                            border-bottom: 1px solid var(--chorale-group-header-border, #dce4ff); font-size: 0.875rem; {fixed_td}",
+                    button {
+                        id: "{tg_id}",
+                        class: "chorale-group-toggle",
+                        r#type: "button",
+                        aria_expanded: "{expanded}",
+                        aria_label: "{chevron_label}",
+                        style: "margin-right: 0.5rem; padding: 0; border: 0; background: transparent; \
+                                cursor: pointer; font-size: 0.75rem; color: var(--chorale-accent, #4a90e2); \
+                                vertical-align: middle; min-width: 24px; min-height: 24px;",
+                        // Enter/Space must reach the button's own click and Tab must move
+                        // focus natively, not hit the grid's handler. Other keys (arrows,
+                        // Ctrl+C / Ctrl+A) still reach the grid, so first move focus to the
+                        // keyboard container: in Virtualized mode the header can scroll out
+                        // and unmount, which would drop focus to <body> and kill the keys.
+                        onkeydown: move |e: KeyboardEvent| {
+                            if chevron_keydown_stops(&e.key()) {
+                                e.stop_propagation();
+                            } else {
+                                let m = e.modifiers();
+                                let ctrl = m.contains(Modifiers::CONTROL) || m.contains(Modifiers::META);
+                                if chevron_keydown_refocuses(&e.key(), ctrl) {
+                                    refocus_keyboard_container(&kb_id_key);
+                                }
+                            }
+                        },
+                        onclick: move |_| {
+                            // Focus the button explicitly: Safari and macOS Firefox do not
+                            // focus it on click, and the grid's click handler would then
+                            // move focus to the container.
+                            dioxus::document::eval(&focus_element_js(&tg_id_click));
+                            handle.toggle_group(toggle_key.clone());
+                        },
+                        "{toggle_icon}"
+                    }
+                    span {
+                        class: "chorale-group-header-content",
+                        style: "{content_style}",
+                        onkeydown: move |e: KeyboardEvent| { e.stop_propagation(); },
+                        {host_el}
+                    }
+                }
+            }
+        };
+    }
     rsx! {
         tr {
             // Stable identity key (see data_tr): group headers key on their GroupKey so a
@@ -3279,6 +3533,21 @@ fn group_header_tr<TRow: Clone + PartialEq + 'static>(
 /// blur — the browser silently drops focus to `<body>`, so arrow keys would
 /// scroll the page instead of navigating cells. Deliberately NOT called from
 /// onblur — blur is an intentional click-away and must not steal focus back.
+/// DOM id of a group header's chevron button. Scoped by the table-unique `kb_id`
+/// so two tables (or a nested sub-table) with the same group keys never share an
+/// id, and suffixed with an FNV-1a hash of the raw key so keys that sanitize alike
+/// (`"a b"`, `"a_b"`) stay distinct. ASCII alphanumeric, `-` and `_` only.
+fn group_toggle_dom_id(kb_id: &str, key: &str) -> String {
+    let sanitized: String = key
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let hash = key.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("{kb_id}-tg-{sanitized}-{hash:x}")
+}
+
 fn refocus_keyboard_container(kb_id: &str) {
     dioxus::document::eval(&format!(
         "var el=document.getElementById('{kb_id}');if(el)el.focus();"
@@ -4096,6 +4365,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::compute_window_slice;
+    use super::GroupHeaderContext;
     use chorale_core::{
         visible_row_ids, visible_view, visible_window_for_state, Alignment, CellValue, ColumnDef,
         ColumnId, RenderKind, RenderRow, RowId, SortDirection, SortState, TableState,
@@ -5025,5 +5295,412 @@ mod tests {
         assert!(!super::should_fire_row_click(true, false));
         assert!(!super::should_fire_row_click(false, true));
         assert!(!super::should_fire_row_click(true, true));
+    }
+
+    // ---- group_header_renderer (SSR) --------------------------------------
+
+    use dioxus::prelude::*;
+
+    /// Byte-for-byte `<tbody>` rendered by 0.2.3 for the SSR fixture below
+    /// (two collapsed groups of two rows, no selection, no host renderer).
+    /// Captured from the unmodified v0.2.3 source before the hook existed.
+    const BASELINE_TBODY_0_2_3: &str = "<tbody><tr class=\"chorale-group-header\" style=\"background: var(--chorale-group-header-bg, #f0f4ff); font-weight: 600; cursor: pointer;\"><td colspan=\"2\" style=\"padding: 0.4rem 1rem 0.4rem 0px; border-bottom: 1px solid var(--chorale-group-header-border, #dce4ff); font-size: 0.875rem;\"><span style=\"margin-right: 0.5rem; font-size: 0.75rem; color: var(--chorale-accent, #4a90e2);\">\u{25b6}</span>g0<span style=\"margin-left: 0.5rem; font-size: 0.75rem; font-weight: 400; color: var(--chorale-text-subtle, #888);\">(2)</span></td></tr><tr class=\"chorale-group-header\" style=\"background: var(--chorale-group-header-bg, #f0f4ff); font-weight: 600; cursor: pointer;\"><td colspan=\"2\" style=\"padding: 0.4rem 1rem 0.4rem 0px; border-bottom: 1px solid var(--chorale-group-header-border, #dce4ff); font-size: 0.875rem;\"><span style=\"margin-right: 0.5rem; font-size: 0.75rem; color: var(--chorale-accent, #4a90e2);\">\u{25b6}</span>g1<span style=\"margin-left: 0.5rem; font-size: 0.75rem; font-weight: 400; color: var(--chorale-text-subtle, #888);\">(2)</span></td></tr></tbody>";
+
+    /// 0.2.3 `<tbody>` for the "selection" fixture variant (see `SsrCfg`).
+    const BASELINE_SELECTION_0_2_3: &str = "<tbody><tr class=\"chorale-group-header\" style=\"background: var(--chorale-group-header-bg, #f0f4ff); font-weight: 600; cursor: pointer;\"><td style=\"padding: 0.25rem 0.5rem; width: 2.5rem; text-align: center;\"><input id=\"chorale-grp-cb-g0\" type=\"checkbox\"/></td><td colspan=\"2\" style=\"padding: 0.4rem 1rem 0.4rem 0px; border-bottom: 1px solid var(--chorale-group-header-border, #dce4ff); font-size: 0.875rem;\"><span style=\"margin-right: 0.5rem; font-size: 0.75rem; color: var(--chorale-accent, #4a90e2);\">\u{25b6}</span>g0<span style=\"margin-left: 0.5rem; font-size: 0.75rem; font-weight: 400; color: var(--chorale-text-subtle, #888);\">(2)</span></td></tr><tr class=\"chorale-group-header\" style=\"background: var(--chorale-group-header-bg, #f0f4ff); font-weight: 600; cursor: pointer;\"><td style=\"padding: 0.25rem 0.5rem; width: 2.5rem; text-align: center;\"><input id=\"chorale-grp-cb-g1\" type=\"checkbox\"/></td><td colspan=\"2\" style=\"padding: 0.4rem 1rem 0.4rem 0px; border-bottom: 1px solid var(--chorale-group-header-border, #dce4ff); font-size: 0.875rem;\"><span style=\"margin-right: 0.5rem; font-size: 0.75rem; color: var(--chorale-accent, #4a90e2);\">\u{25b6}</span>g1<span style=\"margin-left: 0.5rem; font-size: 0.75rem; font-weight: 400; color: var(--chorale-text-subtle, #888);\">(2)</span></td></tr></tbody>";
+
+    /// 0.2.3 `<tbody>` for the "nested" fixture variant (see `SsrCfg`).
+    const BASELINE_NESTED_0_2_3: &str = "<tbody><tr class=\"chorale-group-header\" style=\"background: var(--chorale-group-header-bg, #f0f4ff); font-weight: 600; cursor: pointer;\"><td colspan=\"2\" style=\"padding: 0.4rem 1rem 0.4rem 0px; border-bottom: 1px solid var(--chorale-group-header-border, #dce4ff); font-size: 0.875rem;\"><span style=\"margin-right: 0.5rem; font-size: 0.75rem; color: var(--chorale-accent, #4a90e2);\">\u{25bc}</span>g0<span style=\"margin-left: 0.5rem; font-size: 0.75rem; font-weight: 400; color: var(--chorale-text-subtle, #888);\">(2)</span></td></tr><tr class=\"chorale-group-header\" style=\"background: var(--chorale-group-header-bg, #f0f4ff); font-weight: 600; cursor: pointer;\"><td colspan=\"2\" style=\"padding: 0.4rem 1rem 0.4rem 16px; border-bottom: 1px solid var(--chorale-group-header-border, #dce4ff); font-size: 0.875rem;\"><span style=\"margin-right: 0.5rem; font-size: 0.75rem; color: var(--chorale-accent, #4a90e2);\">\u{25bc}</span>0<span style=\"margin-left: 0.5rem; font-size: 0.75rem; font-weight: 400; color: var(--chorale-text-subtle, #888);\">(1)</span></td></tr><tr class=\"\" style=\"--chorale-separator-color: var(--chorale-button-disabled-bg, #f0f0f0);\" data-chorale-index=\"2\" data-chorale-row-selected=\"false\"><td style=\"position: relative; padding: 0.5rem 1rem; height: 40px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; box-shadow: inset 0 -1px 0 var(--chorale-button-disabled-bg, #f0f0f0); cursor: default;  \"><span>g0</span></td><td style=\"position: relative; padding: 0.5rem 1rem; height: 40px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; box-shadow: inset 0 -1px 0 var(--chorale-button-disabled-bg, #f0f0f0); cursor: default;  \"><span>0</span></td></tr><tr class=\"chorale-group-header\" style=\"background: var(--chorale-group-header-bg, #f0f4ff); font-weight: 600; cursor: pointer;\"><td colspan=\"2\" style=\"padding: 0.4rem 1rem 0.4rem 16px; border-bottom: 1px solid var(--chorale-group-header-border, #dce4ff); font-size: 0.875rem;\"><span style=\"margin-right: 0.5rem; font-size: 0.75rem; color: var(--chorale-accent, #4a90e2);\">\u{25bc}</span>2<span style=\"margin-left: 0.5rem; font-size: 0.75rem; font-weight: 400; color: var(--chorale-text-subtle, #888);\">(1)</span></td></tr><tr class=\"\" style=\"--chorale-separator-color: var(--chorale-button-disabled-bg, #f0f0f0);\" data-chorale-index=\"4\" data-chorale-row-selected=\"false\"><td style=\"position: relative; padding: 0.5rem 1rem; height: 40px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; box-shadow: inset 0 -1px 0 var(--chorale-button-disabled-bg, #f0f0f0); cursor: default;  \"><span>g0</span></td><td style=\"position: relative; padding: 0.5rem 1rem; height: 40px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; box-shadow: inset 0 -1px 0 var(--chorale-button-disabled-bg, #f0f0f0); cursor: default;  \"><span>2</span></td></tr><tr class=\"chorale-group-header\" style=\"background: var(--chorale-group-header-bg, #f0f4ff); font-weight: 600; cursor: pointer;\"><td colspan=\"2\" style=\"padding: 0.4rem 1rem 0.4rem 0px; border-bottom: 1px solid var(--chorale-group-header-border, #dce4ff); font-size: 0.875rem;\"><span style=\"margin-right: 0.5rem; font-size: 0.75rem; color: var(--chorale-accent, #4a90e2);\">\u{25bc}</span>g1<span style=\"margin-left: 0.5rem; font-size: 0.75rem; font-weight: 400; color: var(--chorale-text-subtle, #888);\">(2)</span></td></tr><tr class=\"chorale-group-header\" style=\"background: var(--chorale-group-header-bg, #f0f4ff); font-weight: 600; cursor: pointer;\"><td colspan=\"2\" style=\"padding: 0.4rem 1rem 0.4rem 16px; border-bottom: 1px solid var(--chorale-group-header-border, #dce4ff); font-size: 0.875rem;\"><span style=\"margin-right: 0.5rem; font-size: 0.75rem; color: var(--chorale-accent, #4a90e2);\">\u{25bc}</span>1<span style=\"margin-left: 0.5rem; font-size: 0.75rem; font-weight: 400; color: var(--chorale-text-subtle, #888);\">(1)</span></td></tr><tr class=\"\" style=\"--chorale-separator-color: var(--chorale-button-disabled-bg, #f0f0f0);\" data-chorale-index=\"7\" data-chorale-row-selected=\"false\"><td style=\"position: relative; padding: 0.5rem 1rem; height: 40px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; box-shadow: inset 0 -1px 0 var(--chorale-button-disabled-bg, #f0f0f0); cursor: default;  \"><span>g1</span></td><td style=\"position: relative; padding: 0.5rem 1rem; height: 40px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; box-shadow: inset 0 -1px 0 var(--chorale-button-disabled-bg, #f0f0f0); cursor: default;  \"><span>1</span></td></tr><tr class=\"chorale-group-header\" style=\"background: var(--chorale-group-header-bg, #f0f4ff); font-weight: 600; cursor: pointer;\"><td colspan=\"2\" style=\"padding: 0.4rem 1rem 0.4rem 16px; border-bottom: 1px solid var(--chorale-group-header-border, #dce4ff); font-size: 0.875rem;\"><span style=\"margin-right: 0.5rem; font-size: 0.75rem; color: var(--chorale-accent, #4a90e2);\">\u{25bc}</span>3<span style=\"margin-left: 0.5rem; font-size: 0.75rem; font-weight: 400; color: var(--chorale-text-subtle, #888);\">(1)</span></td></tr><tr class=\"\" style=\"--chorale-separator-color: var(--chorale-button-disabled-bg, #f0f0f0);\" data-chorale-index=\"9\" data-chorale-row-selected=\"false\"><td style=\"position: relative; padding: 0.5rem 1rem; height: 40px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; box-shadow: inset 0 -1px 0 var(--chorale-button-disabled-bg, #f0f0f0); cursor: default;  \"><span>g1</span></td><td style=\"position: relative; padding: 0.5rem 1rem; height: 40px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; box-shadow: inset 0 -1px 0 var(--chorale-button-disabled-bg, #f0f0f0); cursor: default;  \"><span>3</span></td></tr></tbody>";
+
+    /// 0.2.3 `<tbody>` for the "aggregates" fixture variant (see `SsrCfg`).
+    const BASELINE_AGGREGATES_0_2_3: &str = "<tbody><tr class=\"chorale-group-header\" style=\"background: var(--chorale-group-header-bg, #f0f4ff); font-weight: 600; cursor: pointer;\"><td colspan=\"2\" style=\"padding: 0.4rem 1rem 0.4rem 0px; border-bottom: 1px solid var(--chorale-group-header-border, #dce4ff); font-size: 0.875rem;\"><span style=\"margin-right: 0.5rem; font-size: 0.75rem; color: var(--chorale-accent, #4a90e2);\">\u{25b6}</span>g0<span style=\"margin-left: 0.5rem; font-size: 0.75rem; font-weight: 400; color: var(--chorale-text-subtle, #888);\">(2)</span><span style=\"margin-left: 1.25rem; font-weight: 400; font-size: 0.8125rem; color: var(--chorale-text-muted, #6b7280);\">\u{3a3} Score: </span><span style=\"font-weight: 600; font-size: 0.8125rem;\">2</span></td></tr><tr class=\"chorale-group-header\" style=\"background: var(--chorale-group-header-bg, #f0f4ff); font-weight: 600; cursor: pointer;\"><td colspan=\"2\" style=\"padding: 0.4rem 1rem 0.4rem 0px; border-bottom: 1px solid var(--chorale-group-header-border, #dce4ff); font-size: 0.875rem;\"><span style=\"margin-right: 0.5rem; font-size: 0.75rem; color: var(--chorale-accent, #4a90e2);\">\u{25b6}</span>g1<span style=\"margin-left: 0.5rem; font-size: 0.75rem; font-weight: 400; color: var(--chorale-text-subtle, #888);\">(2)</span><span style=\"margin-left: 1.25rem; font-weight: 400; font-size: 0.8125rem; color: var(--chorale-text-muted, #6b7280);\">\u{3a3} Score: </span><span style=\"font-weight: 600; font-size: 0.8125rem;\">4</span></td></tr></tbody>";
+
+    /// 0.2.3 `<tbody>` for the "expanded" fixture variant (see `SsrCfg`).
+    const BASELINE_EXPANDED_0_2_3: &str = "<tbody><tr class=\"chorale-group-header\" style=\"background: var(--chorale-group-header-bg, #f0f4ff); font-weight: 600; cursor: pointer;\"><td colspan=\"2\" style=\"padding: 0.4rem 1rem 0.4rem 0px; border-bottom: 1px solid var(--chorale-group-header-border, #dce4ff); font-size: 0.875rem;\"><span style=\"margin-right: 0.5rem; font-size: 0.75rem; color: var(--chorale-accent, #4a90e2);\">\u{25bc}</span>g0<span style=\"margin-left: 0.5rem; font-size: 0.75rem; font-weight: 400; color: var(--chorale-text-subtle, #888);\">(2)</span></td></tr><tr class=\"\" style=\"--chorale-separator-color: var(--chorale-button-disabled-bg, #f0f0f0);\" data-chorale-index=\"1\" data-chorale-row-selected=\"false\"><td style=\"position: relative; padding: 0.5rem 1rem; height: 40px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; box-shadow: inset 0 -1px 0 var(--chorale-button-disabled-bg, #f0f0f0); cursor: default;  \"><span>g0</span></td><td style=\"position: relative; padding: 0.5rem 1rem; height: 40px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; box-shadow: inset 0 -1px 0 var(--chorale-button-disabled-bg, #f0f0f0); cursor: default;  \"><span>0</span></td></tr><tr class=\"\" style=\"--chorale-separator-color: var(--chorale-button-disabled-bg, #f0f0f0);\" data-chorale-index=\"2\" data-chorale-row-selected=\"false\"><td style=\"position: relative; padding: 0.5rem 1rem; height: 40px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; box-shadow: inset 0 -1px 0 var(--chorale-button-disabled-bg, #f0f0f0); cursor: default;  \"><span>g0</span></td><td style=\"position: relative; padding: 0.5rem 1rem; height: 40px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; box-shadow: inset 0 -1px 0 var(--chorale-button-disabled-bg, #f0f0f0); cursor: default;  \"><span>2</span></td></tr><tr class=\"chorale-group-header\" style=\"background: var(--chorale-group-header-bg, #f0f4ff); font-weight: 600; cursor: pointer;\"><td colspan=\"2\" style=\"padding: 0.4rem 1rem 0.4rem 0px; border-bottom: 1px solid var(--chorale-group-header-border, #dce4ff); font-size: 0.875rem;\"><span style=\"margin-right: 0.5rem; font-size: 0.75rem; color: var(--chorale-accent, #4a90e2);\">\u{25bc}</span>g1<span style=\"margin-left: 0.5rem; font-size: 0.75rem; font-weight: 400; color: var(--chorale-text-subtle, #888);\">(2)</span></td></tr><tr class=\"\" style=\"--chorale-separator-color: var(--chorale-button-disabled-bg, #f0f0f0);\" data-chorale-index=\"4\" data-chorale-row-selected=\"false\"><td style=\"position: relative; padding: 0.5rem 1rem; height: 40px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; box-shadow: inset 0 -1px 0 var(--chorale-button-disabled-bg, #f0f0f0); cursor: default;  \"><span>g1</span></td><td style=\"position: relative; padding: 0.5rem 1rem; height: 40px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; box-shadow: inset 0 -1px 0 var(--chorale-button-disabled-bg, #f0f0f0); cursor: default;  \"><span>1</span></td></tr><tr class=\"\" style=\"--chorale-separator-color: var(--chorale-button-disabled-bg, #f0f0f0);\" data-chorale-index=\"5\" data-chorale-row-selected=\"false\"><td style=\"position: relative; padding: 0.5rem 1rem; height: 40px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; box-shadow: inset 0 -1px 0 var(--chorale-button-disabled-bg, #f0f0f0); cursor: default;  \"><span>g1</span></td><td style=\"position: relative; padding: 0.5rem 1rem; height: 40px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; box-shadow: inset 0 -1px 0 var(--chorale-button-disabled-bg, #f0f0f0); cursor: default;  \"><span>3</span></td></tr></tbody>";
+
+    #[derive(Clone, PartialEq, Default)]
+    #[allow(clippy::struct_excessive_bools)]
+    struct SsrCfg {
+        collapse_first: bool,
+        virtualized: bool,
+        host: bool,
+        selection: bool,
+        /// Group by name, then score (depth-1 headers).
+        nested: bool,
+        /// Sum aggregator on the score column.
+        aggregates: bool,
+        /// First row has an empty group label.
+        empty_label: bool,
+    }
+
+    #[allow(clippy::needless_pass_by_value)]
+    fn ssr_app(cfg: SsrCfg) -> Element {
+        let table = crate::use_table(move || {
+            let rows: Vec<(RowId, R)> = (0..4)
+                .map(|i| {
+                    (
+                        RowId::new(),
+                        R {
+                            name: if cfg.empty_label {
+                                String::new()
+                            } else {
+                                format!("g{}", i % 2)
+                            },
+                            score: i,
+                        },
+                    )
+                })
+                .collect();
+            let score = ColumnDef::new(ColumnId("score"), "Score", |r: &R| {
+                CellValue::Integer(r.score)
+            });
+            let score = if cfg.aggregates {
+                score.aggregator(chorale_core::AggregatorKind::Sum)
+            } else {
+                score
+            };
+            let columns = vec![
+                ColumnDef::new(ColumnId("name"), "Name", |r: &R| {
+                    CellValue::Text(r.name.clone())
+                }),
+                score,
+            ];
+            let mut s = TableState::new(rows, columns);
+            s.grouping = if cfg.nested {
+                vec![ColumnId("name"), ColumnId("score")]
+            } else {
+                vec![ColumnId("name")]
+            };
+            if cfg.virtualized {
+                s.grouped_pagination = chorale_core::GroupedPaginationMode::Virtualized;
+                s.viewport_height = 400.0;
+            }
+            if cfg.collapse_first {
+                for row in chorale_core::visible_grouped_view(&s) {
+                    if let chorale_core::GroupedRow::Header { key, .. } = row {
+                        s.collapsed_groups.insert(key);
+                    }
+                }
+            }
+            s
+        });
+        let renderer = cfg.host.then(|| {
+            Callback::new(|ctx: GroupHeaderContext| {
+                rsx! {
+                    em {
+                        class: "host-content",
+                        "{ctx.label}|{ctx.depth}|{ctx.row_count}|{ctx.is_collapsed}"
+                    }
+                }
+            })
+        });
+        rsx! { super::Table::<R> { handle: table, selection_enabled: cfg.selection, group_header_renderer: renderer } }
+    }
+
+    /// Render the fixture; returns the markup and the names of every event
+    /// listener the first render attached.
+    fn render_ssr(collapse_first: bool, virtualized: bool, host: bool) -> (String, Vec<String>) {
+        render_ssr_cfg(SsrCfg {
+            collapse_first,
+            virtualized,
+            host,
+            ..SsrCfg::default()
+        })
+    }
+
+    fn render_ssr_cfg(cfg: SsrCfg) -> (String, Vec<String>) {
+        let mut dom = VirtualDom::new_with_props(ssr_app, cfg);
+        let muts = dom.rebuild_to_vec();
+        let listeners = muts
+            .edits
+            .iter()
+            .filter_map(|m| match m {
+                dioxus::dioxus_core::Mutation::NewEventListener { name, .. } => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
+        (dioxus_ssr::render(&dom), listeners)
+    }
+
+    fn tbody(html: &str) -> &str {
+        let Some(start) = html.find("<tbody>") else {
+            return "";
+        };
+        let Some(end) = html.find("</tbody>").map(|i| i + "</tbody>".len()) else {
+            return "";
+        };
+        &html[start..end]
+    }
+
+    #[test]
+    fn group_header_default_markup_matches_0_2_3() {
+        for virtualized in [false, true] {
+            let (html, _) = render_ssr(true, virtualized, false);
+            assert_eq!(
+                tbody(&html),
+                BASELINE_TBODY_0_2_3,
+                "virtualized={virtualized}"
+            );
+        }
+    }
+
+    #[test]
+    fn group_header_default_markup_matches_0_2_3_variants() {
+        let cases = [
+            (
+                "selection cell",
+                SsrCfg {
+                    collapse_first: true,
+                    selection: true,
+                    ..SsrCfg::default()
+                },
+                BASELINE_SELECTION_0_2_3,
+            ),
+            (
+                "nested groups",
+                SsrCfg {
+                    nested: true,
+                    ..SsrCfg::default()
+                },
+                BASELINE_NESTED_0_2_3,
+            ),
+            (
+                "aggregates",
+                SsrCfg {
+                    collapse_first: true,
+                    aggregates: true,
+                    ..SsrCfg::default()
+                },
+                BASELINE_AGGREGATES_0_2_3,
+            ),
+            (
+                "expanded with data rows",
+                SsrCfg::default(),
+                BASELINE_EXPANDED_0_2_3,
+            ),
+        ];
+        let mismatched: Vec<&str> = cases
+            .into_iter()
+            .filter(|(_, cfg, baseline)| tbody(&render_ssr_cfg(cfg.clone()).0) != *baseline)
+            .map(|(name, _, _)| name)
+            .collect();
+        assert!(mismatched.is_empty(), "differs from 0.2.3: {mismatched:?}");
+    }
+
+    #[test]
+    fn group_header_host_accessible_names_and_target_size() {
+        let (html, _) = render_ssr_cfg(SsrCfg {
+            collapse_first: true,
+            host: true,
+            selection: true,
+            ..SsrCfg::default()
+        });
+        let body = tbody(&html);
+        assert!(body.contains("aria-label=\"g0\""), "{body}");
+        assert!(body.contains("aria-label=\"Select group g0\""), "{body}");
+        assert!(body.contains("aria-label=\"Select group g1\""), "{body}");
+        assert_eq!(
+            body.matches("min-width: 24px; min-height: 24px;").count(),
+            2,
+            "{body}"
+        );
+        // Empty label: the chevron falls back to "Group".
+        let (html, _) = render_ssr_cfg(SsrCfg {
+            collapse_first: true,
+            host: true,
+            empty_label: true,
+            ..SsrCfg::default()
+        });
+        let body = tbody(&html);
+        assert!(body.contains("aria-label=\"Group\""), "{body}");
+        assert!(!body.contains("aria-label=\"\""), "{body}");
+        // The default (None) markup carries none of these.
+        let (html, _) = render_ssr_cfg(SsrCfg {
+            collapse_first: true,
+            selection: true,
+            ..SsrCfg::default()
+        });
+        let body = tbody(&html);
+        assert!(!body.contains("aria-label"), "{body}");
+        assert!(!body.contains("min-width"), "{body}");
+    }
+
+    #[test]
+    fn group_header_chevron_has_focus_id() {
+        let (html, _) = render_ssr(true, false, true);
+        let body = tbody(&html);
+        // The id carries the table-unique keyboard-container id as its prefix.
+        let Some(at) = body.find("-kb-tg-g0-") else {
+            panic!("{body}");
+        };
+        let from = body[..at].rfind('"').unwrap() + 1;
+        let tg_id = body[from..].split('"').next().unwrap().to_owned();
+        assert!(tg_id.starts_with("chorale-"), "{tg_id}");
+        let js = super::focus_element_js(&tg_id);
+        assert!(js.contains(&format!("getElementById('{tg_id}')")), "{js}");
+        assert!(js.contains(".focus()"), "{js}");
+    }
+
+    #[test]
+    fn group_toggle_ids_are_table_scoped_and_collision_free() {
+        let a = super::group_toggle_dom_id("t-1-kb", "a b");
+        let b = super::group_toggle_dom_id("t-1-kb", "a_b");
+        assert_ne!(a, b);
+        assert_ne!(
+            super::group_toggle_dom_id("t-1-kb", "g0"),
+            super::group_toggle_dom_id("t-2-kb", "g0")
+        );
+        assert!(a.starts_with("t-1-kb-tg-a_b-"), "{a}");
+        assert!(a
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+    }
+
+    #[test]
+    fn group_header_host_content_gets_context_values() {
+        let (html, _) = render_ssr(true, false, true);
+        let body = tbody(&html);
+        assert!(
+            body.contains("class=\"chorale-group-header-content\""),
+            "{body}"
+        );
+        assert!(body.contains("g0|0|2|true"), "{body}");
+        assert!(body.contains("g1|0|2|true"), "{body}");
+        // Replaced: no built-in label markup or count span.
+        assert!(!body.contains("(2)"), "{body}");
+        // Expanded groups report is_collapsed=false.
+        let (html, _) = render_ssr(false, false, true);
+        assert!(tbody(&html).contains("g0|0|2|false"));
+    }
+
+    #[test]
+    fn group_header_host_has_toggle_button_and_no_row_toggle() {
+        let (html, listeners) = render_ssr(true, false, true);
+        let body = tbody(&html);
+        assert_eq!(
+            body.matches("class=\"chorale-group-toggle\"").count(),
+            2,
+            "{body}"
+        );
+        assert_eq!(body.matches("aria-expanded=\"false\"").count(), 2, "{body}");
+        assert!(body.contains("class=\"chorale-group-header\""), "{body}");
+        // The row toggle's pointer cursor is gone from the <tr>.
+        assert!(!body.contains("cursor: pointer; font-weight"), "{body}");
+        let tr_style_has_pointer = body.split("<tr ").skip(1).any(|tr| {
+            tr.split('>')
+                .next()
+                .unwrap_or("")
+                .contains("cursor: pointer")
+        });
+        assert!(!tr_style_has_pointer, "{body}");
+        // One click listener per header (the button), same count as the
+        // default's per-row listener: the row onclick was replaced, not added.
+        let (_, default_listeners) = render_ssr(true, false, false);
+        let clicks = |l: &[String]| l.iter().filter(|n| *n == "click").count();
+        assert_eq!(clicks(&listeners), clicks(&default_listeners));
+        let (html_exp, _) = render_ssr(false, false, true);
+        assert!(tbody(&html_exp).contains("aria-expanded=\"true\""));
+    }
+
+    #[test]
+    fn group_header_host_keydown_is_isolated() {
+        let keydowns = |l: &[String]| l.iter().filter(|n| *n == "keydown").count();
+        let (_, default_listeners) = render_ssr(true, false, false);
+        let (_, host_listeners) = render_ssr(true, false, true);
+        // Two headers, each with a keydown stopper on the wrapper span and on
+        // the toggle button.
+        assert_eq!(keydowns(&host_listeners), keydowns(&default_listeners) + 4);
+    }
+
+    #[test]
+    fn group_header_host_checkbox_keydown_is_isolated() {
+        let keydowns = |l: &[String]| l.iter().filter(|n| *n == "keydown").count();
+        let cfg = |host| SsrCfg {
+            collapse_first: true,
+            host,
+            selection: true,
+            ..SsrCfg::default()
+        };
+        let (_, default_listeners) = render_ssr_cfg(cfg(false));
+        let (_, host_listeners) = render_ssr_cfg(cfg(true));
+        // Two headers, each: wrapper span + chevron + selection checkbox.
+        assert_eq!(keydowns(&host_listeners), keydowns(&default_listeners) + 6);
+    }
+
+    #[test]
+    fn chevron_stops_only_enter_space_tab() {
+        assert!(super::chevron_keydown_stops(&Key::Enter));
+        assert!(super::chevron_keydown_stops(&Key::Tab));
+        assert!(super::chevron_keydown_stops(&Key::Character(" ".into())));
+        assert!(!super::chevron_keydown_stops(&Key::ArrowDown));
+        assert!(!super::chevron_keydown_stops(&Key::Character("c".into())));
+        assert!(!super::chevron_keydown_stops(&Key::Character("a".into())));
+    }
+
+    #[test]
+    fn chevron_refocuses_grid_only_for_grid_keys() {
+        assert!(super::chevron_keydown_refocuses(&Key::ArrowDown, false));
+        assert!(super::chevron_keydown_refocuses(&Key::PageUp, false));
+        assert!(super::chevron_keydown_refocuses(
+            &Key::Character("a".into()),
+            true
+        ));
+        // A bare modifier or plain letter must not steal focus (Shift+Tab).
+        assert!(!super::chevron_keydown_refocuses(&Key::Shift, false));
+        assert!(!super::chevron_keydown_refocuses(&Key::Control, true));
+        assert!(!super::chevron_keydown_refocuses(
+            &Key::Character("a".into()),
+            false
+        ));
+        assert!(!super::chevron_keydown_refocuses(&Key::Tab, false));
+    }
+
+    #[test]
+    fn sync_scroll_js_non_finite_writes_zero() {
+        for bad in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+            assert!(super::sync_scroll_js("t-1", bad).contains("el.scrollTop = 0;"));
+        }
+    }
+
+    #[test]
+    fn group_header_height_style_only_when_virtualized() {
+        let row_height = TableState::<R>::new(vec![], vec![]).row_height;
+        let (virt, _) = render_ssr(true, true, true);
+        assert!(
+            tbody(&virt).contains(&format!("height: {row_height}px;")),
+            "{}",
+            tbody(&virt)
+        );
+        let body = tbody(&virt);
+        assert!(body.contains(&format!(
+            "height: {row_height}px; box-sizing: border-box; white-space: nowrap; padding-block: 0;"
+        )));
+        assert!(body.contains(&format!("max-height: {row_height}px; overflow: hidden;")));
+        assert!(body.contains("max-width: calc(100% - 1.5rem);"));
+        assert!(!body.contains("max-width: 90%"));
+        let (flat, _) = render_ssr(true, false, true);
+        // The chevron's 24px target size (`min-height`) is not a row height.
+        let flat_body = tbody(&flat).replace("min-height:", "");
+        assert!(!flat_body.contains("height:"), "{flat_body}");
+        assert!(!tbody(&flat).contains("overflow: hidden"));
+    }
+
+    #[test]
+    fn page_scroll_target_saved_on_mount_zero_on_page_change() {
+        // Mount: restore the saved offset.
+        assert_eq!(super::page_scroll_target(None, 0, 240.0), Some(240.0));
+        // Later page change: literal 0 even when state still holds an old offset.
+        assert_eq!(super::page_scroll_target(Some(0), 1, 240.0), Some(0.0));
+        assert_eq!(super::page_scroll_target(Some(3), 2, 99.0), Some(0.0));
+        // Same page: no write.
+        assert_eq!(super::page_scroll_target(Some(1), 1, 240.0), None);
+    }
+
+    #[test]
+    fn sync_scroll_js_writes_saved_offset() {
+        let js = super::sync_scroll_js("t-1", 240.0);
+        assert!(js.contains("getElementById('t-1')"), "{js}");
+        assert!(js.contains("el.scrollTop = 240;"), "{js}");
+        assert!(super::sync_scroll_js("t-1", 0.0).contains("el.scrollTop = 0;"));
     }
 }

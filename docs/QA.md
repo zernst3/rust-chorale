@@ -265,7 +265,7 @@ for parity testing.
 
 ### 12. Infinite scroll (v0.2.0, Item 11.0b)
 
-**Setup:** `dx serve --package qa-harness` — enable the **Infinite Scroll** toggle
+**Setup:** `dx serve --package qa-harness`, then enable the **Infinite Scroll** toggle
 (v0.2.0 features panel). For Leptos: `trunk serve --open --package leptos-qa-harness`
 and enable the same toggle.
 
@@ -287,7 +287,7 @@ and enable the same toggle.
 
 ### 13. User-overridable labels / i18n (v0.2.0, Item 11.0c)
 
-**Setup:** `dx serve --package qa-harness` — enable the **French Labels** toggle
+**Setup:** `dx serve --package qa-harness`, then enable the **French Labels** toggle
 (v0.2.0 features panel). Also enable **Filter** and **CSV Export** to expose
 labeled UI elements. For Leptos: same toggle in `leptos-qa-harness`.
 
@@ -305,7 +305,7 @@ labeled UI elements. For Leptos: same toggle in `leptos-qa-harness`.
 
 ### 14. Variable-row-height virtualization (v0.2.0, Item 6)
 
-**Setup (Dioxus):** `dx serve --package qa-harness` — enable the
+**Setup (Dioxus):** `dx serve --package qa-harness`, then enable the
 **Variable Row Height** toggle (v0.2.0 features panel).
 
 **Note (Leptos):** the Leptos adapter does not yet implement
@@ -325,7 +325,7 @@ the toggle.
 
 ### 15. In-cell editing (v0.2.0, Item 7)
 
-**Setup:** `dx serve --package qa-harness` — enable the
+**Setup:** `dx serve --package qa-harness`, then enable the
 **In-cell Editing (Name)** toggle (v0.2.0 features panel). For Leptos: same
 toggle in `leptos-qa-harness`.
 
@@ -348,7 +348,7 @@ toggle in `leptos-qa-harness`.
 
 ### 16. Grouping and aggregation (v0.2.0, Item 8)
 
-**Setup:** `dx serve --package qa-harness` — enable the **Group by Role** toggle
+**Setup:** `dx serve --package qa-harness`, then enable the **Group by Role** toggle
 (v0.2.0 features panel). For Leptos: same toggle in `leptos-qa-harness`.
 
 **Happy path:**
@@ -372,9 +372,45 @@ toggle in `leptos-qa-harness`.
 
 ---
 
+### 16a. Group header content (`group_header_renderer`, dioxus only)
+
+**Setup:** `dx serve --package qa-harness`, then enable **Grouping & Aggregation**,
+then **Group header content**. Not available in `leptos-qa-harness`.
+
+**Happy path:**
+1. Each group header shows the role label, a small select and a
+   `Toggle (n)` button instead of the built-in label, count and aggregates.
+   The selection checkbox cell (with **Selection** on) and the depth
+   indentation are unchanged.
+2. Click the header row background or the label text. The group does NOT
+   collapse (no row-level click toggle).
+3. Click the `▼` chevron: the group collapses; click `▶`: it expands. The
+   chevron is a button (`aria-expanded` follows the state).
+4. Click the `Toggle (n)` button: the group toggles (host calls
+   `handle.toggle_group`).
+5. Click the chevron (it focuses itself, including in Safari and macOS
+   Firefox), then press `Tab`: focus moves to the select, then the `Toggle`
+   button (with **Selection** on, `Shift+Tab` from the chevron reaches the
+   group checkbox). `Tab` from a grid cell does not enter the header; each
+   header adds its own tab stops. `Enter` or `Space` on the chevron toggles
+   it; arrow keys, `Ctrl+C` and `Ctrl+A` still reach the grid and move focus
+   back to the grid first. After clicking the host `Toggle` button, arrows and
+   `Ctrl+A` do nothing until a data cell is clicked.
+6. Focus the select and press arrow keys, letters, `Enter`: the grid's active
+   cell and selection do not move (the content span stops `keydown`).
+7. Switch **Grouped pagination** to `Virtualized`: every header row keeps the
+   same fixed height and content never grows the row (focus outlines inside
+   host content may clip).
+
+**Edge cases:**
+- Toggle **Group header content** off: headers return to the default look and
+  the whole row toggles on click again.
+
+---
+
 ### 17. Column reorder (v0.2.0, Item 9)
 
-**Setup:** `dx serve --package qa-harness` — enable the **Column Reorder** toggle
+**Setup:** `dx serve --package qa-harness`, then enable the **Column Reorder** toggle
 (v0.2.0 features panel). For Leptos: same toggle in `leptos-qa-harness`.
 
 **Happy path:**
@@ -388,7 +424,7 @@ toggle in `leptos-qa-harness`.
 
 ### 18. Frozen columns (v0.2.0, Item 10)
 
-**Setup:** `dx serve --package qa-harness` — enable the
+**Setup:** `dx serve --package qa-harness`, then enable the
 **Frozen Columns (Name=Left, Salary=Right)** toggle (v0.2.0 features panel).
 For Leptos: same toggle in `leptos-qa-harness`.
 
@@ -409,7 +445,7 @@ For Leptos: same toggle in `leptos-qa-harness`.
 
 ### 19. `selection_toolbar` slot (v0.2.0, Item 11)
 
-**Setup:** `dx serve --package qa-harness` — enable both **Selection** and
+**Setup:** `dx serve --package qa-harness`, then enable both **Selection** and
 **Selection Toolbar** toggles (v0.1 and v0.2.0 panels respectively). For
 Leptos: same toggles in `leptos-qa-harness`.
 
@@ -430,7 +466,7 @@ rendered). In the Leptos harness, `selection_toolbar` is always passed as a
 
 ### 20. `chorale-derive` proc-macro (v0.2.0, Item 11.0d)
 
-**Setup:** `dx serve --package qa-harness` — enable the
+**Setup:** `dx serve --package qa-harness`, then enable the
 **Use #[derive(TableRow)] columns** toggle (v0.2.0 features panel). For Leptos:
 same toggle in `leptos-qa-harness`.
 
@@ -518,6 +554,7 @@ Run this after any change to either adapter to confirm behavioral equivalence:
 | Virtualization (10k) | `virtualized-10k-rows` | `leptos-virtualized-10k-rows` | parity expected |
 | Virtualization (1M) | `virtualized-1m-rows` | `leptos-virtualized-1m-rows` | parity expected |
 | Grouping | `qa-harness` | `leptos-qa-harness` | parity expected |
+| Group header content (`group_header_renderer`) | `qa-harness` | none | dioxus only |
 | Column reorder | `qa-harness` | `leptos-qa-harness` | parity expected |
 | Frozen columns | `qa-harness` | `leptos-qa-harness` | parity expected |
 | `selection_toolbar` slot | `qa-harness` | `leptos-qa-harness` | parity expected |
