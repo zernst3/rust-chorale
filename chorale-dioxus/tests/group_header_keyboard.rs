@@ -822,3 +822,61 @@ fn ctrl_a_selects_every_grouped_row() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// PR 64 review round 2: controls a host cell renderer puts in a cell
+// ---------------------------------------------------------------------------
+
+/// Must-fix 1 (regression from 0.2.3): a button and a text input that a
+/// `CellRenderer` puts in a grouped data cell keep Enter and Space with the
+/// cursor on that row. In 0.2.3 a grouped data row never prevented either
+/// key; the grid's grouped handler now prevents both (Space so the page
+/// does not scroll, Enter to start an edit), so the `<td>` filters them
+/// before they reach it. No edit starts, no group toggles and the cursor
+/// stays put.
+#[test]
+fn cell_renderer_controls_keep_enter_and_space_in_grouped_tables() {
+    for hook in [false, true] {
+        for virtualized in [false, true] {
+            let mut h = Harness::new(Cfg {
+                hook,
+                virtualized,
+                editable: true,
+                cell_controls: true,
+                ..Cfg::default()
+            });
+            // Row 13 is Item 11 (header, 10 items, header, Item 10, Item 11).
+            let ctx = format!("hook={hook} virtualized={virtualized}");
+            let button = h
+                .element_by_dom_id("cell-btn-Item 11")
+                .unwrap_or_else(|| panic!("{ctx}: no button in the Item 11 cell"));
+            let input = h
+                .element_by_dom_id("cell-input-Item 11")
+                .unwrap_or_else(|| panic!("{ctx}: no input in the Item 11 cell"));
+            for (name, el) in [("button", button), ("input", input)] {
+                for key in [Key::Character(" ".into()), Key::Enter] {
+                    h.set_active(13, "name");
+                    let default = h.press_default(el, key.clone(), Modifiers::empty());
+                    let s = h.state();
+                    assert!(
+                        default,
+                        "{ctx}: {key:?} on the cell {name} must keep its browser default"
+                    );
+                    assert!(
+                        s.editing.is_none(),
+                        "{ctx}: {key:?} on the cell {name} started an edit"
+                    );
+                    assert!(
+                        s.collapsed_groups.is_empty(),
+                        "{ctx}: {key:?} on the cell {name} toggled a group"
+                    );
+                    assert_eq!(
+                        s.active_cell,
+                        Some(ActiveCell::new(13, ColumnId("name"))),
+                        "{ctx}: {key:?} on the cell {name} moved the cursor"
+                    );
+                }
+            }
+        }
+    }
+}

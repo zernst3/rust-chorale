@@ -21,7 +21,9 @@ pub use chorale_core::{
     visible_grouped_view, ActiveCell, CellValue, ColumnDef, ColumnId, EditorKind,
     GroupedPaginationMode, GroupedRow, RowId, TableState,
 };
-pub use chorale_dioxus::{use_table, GroupHeaderContext, Table, UseTableHandle};
+pub use chorale_dioxus::{
+    use_table, CellRenderer, CellRenderers, GroupHeaderContext, Table, UseTableHandle,
+};
 pub use dioxus::dioxus_core::{AttributeValue, ElementId, Event, Mutation, Mutations};
 use dioxus::document::{Document, Eval, EvalError, Evaluator};
 pub use dioxus::prelude::*;
@@ -65,6 +67,9 @@ pub struct Cfg {
     pub filter: bool,
     /// `variable_row_height` on the table.
     pub variable: bool,
+    /// A `CellRenderer` on the name column that renders a button (DOM id
+    /// `cell-btn-<name>`) and a text input (`cell-input-<name>`) in each cell.
+    pub cell_controls: bool,
 }
 
 /// Props for the fixture app. `slot` hands the table handle back to the test.
@@ -138,6 +143,20 @@ pub fn app(props: Props) -> Element {
         }
     });
     let detail_cb = Callback::new(|item: Item| rsx! { p { "detail {item.name}" } });
+    let mut renderers: HashMap<ColumnId, CellRenderer> = HashMap::new();
+    if props.cfg.cell_controls {
+        let controls: CellRenderer = std::sync::Arc::new(|val: &CellValue| {
+            let name = match val {
+                CellValue::Text(t) => t.clone(),
+                other => format!("{other:?}"),
+            };
+            rsx! {
+                button { id: "cell-btn-{name}", onclick: move |_| {}, "Open" }
+                input { id: "cell-input-{name}", r#type: "text", oninput: move |_| {} }
+            }
+        });
+        renderers.insert(ColumnId("name"), controls);
+    }
     rsx! {
         Table::<Item> {
             handle: table,
@@ -146,6 +165,7 @@ pub fn app(props: Props) -> Element {
             detail_renderer: if props.cfg.detail { Some(detail_cb) } else { None },
             filter_enabled: props.cfg.filter,
             variable_row_height: props.cfg.variable,
+            cell_renderers: CellRenderers::new(renderers),
         }
     }
 }
