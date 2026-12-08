@@ -880,3 +880,43 @@ fn cell_renderer_controls_keep_enter_and_space_in_grouped_tables() {
         }
     }
 }
+
+/// The data cell's keydown filter applies to ungrouped tables too. There a
+/// control in a cell already kept its browser default, but `Enter` on it
+/// also reached the grid and opened the editor of an editable cell. Now
+/// `Space`, `Enter` and `Tab` on it do only what the control does.
+#[test]
+fn cell_renderer_controls_do_not_start_an_edit_in_ungrouped_tables() {
+    let mut h = Harness::new(Cfg {
+        ungrouped: true,
+        editable: true,
+        cell_controls: true,
+        ..Cfg::default()
+    });
+    let button = h
+        .element_by_dom_id("cell-btn-Item 11")
+        .expect("button in the Item 11 cell");
+    let input = h
+        .element_by_dom_id("cell-input-Item 11")
+        .expect("input in the Item 11 cell");
+    for (name, el) in [("button", button), ("input", input)] {
+        for key in [Key::Character(" ".into()), Key::Enter, Key::Tab] {
+            h.set_active(11, "name");
+            let default = h.press_default(el, key.clone(), Modifiers::empty());
+            let s = h.state();
+            assert!(
+                default,
+                "{key:?} on the cell {name} must keep its browser default"
+            );
+            assert!(
+                s.editing.is_none(),
+                "{key:?} on the cell {name} started an edit"
+            );
+            assert_eq!(
+                s.active_cell,
+                Some(ActiveCell::new(11, ColumnId("name"))),
+                "{key:?} on the cell {name} moved the cursor"
+            );
+        }
+    }
+}

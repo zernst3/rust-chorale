@@ -52,10 +52,11 @@ use crate::hooks::UseTableHandle;
 /// This is also the cleaner Dioxus idiom — long-lived `Arc` closures that
 /// capture signals are discouraged. For row-aware needs use [`RowCellRenderer`].
 ///
-/// Keyboard: a control the renderer puts in a cell (a button, input or
-/// select) is host content. Stop `keydown` propagation in it for the keys it
-/// handles, or the grid's key handler acts on them too (moves the cursor,
-/// starts an edit, prevents the default).
+/// Keyboard: on a control the renderer puts in a cell (a button, input or
+/// select), `Space`, `Enter` and `Tab` do what the control does natively and
+/// never reach the grid. Other keys still reach the grid's key handler, so a
+/// control that handles arrows, `Home` / `End` or shortcuts stops `keydown`
+/// propagation for them itself.
 pub type CellRenderer = Arc<dyn Fn(&CellValue) -> Element + Send + Sync + 'static>;
 
 /// Per-process counter for scroll-container DOM ids. Each mounted `<Table>`
@@ -92,8 +93,9 @@ impl PartialEq for CellRenderers {
 /// need the row's id, link cells that build an href from a sibling field.
 /// Build with `Arc::new(|row: &MyRow, val: &CellValue| rsx! { ... })` and
 /// register via [`RowCellRenderers::new`]. Controls it renders follow the
-/// keyboard rule on [`CellRenderer`]: stop `keydown` propagation for the keys
-/// they handle.
+/// keyboard rule on [`CellRenderer`]: `Space`, `Enter` and `Tab` stay with the
+/// control, and the control stops `keydown` propagation for any other key it
+/// handles.
 pub type RowCellRenderer<TRow> = Arc<dyn Fn(&TRow, &CellValue) -> Element + Send + Sync + 'static>;
 
 /// Per-column map of row-aware cell renderers; default is empty.
@@ -3748,8 +3750,9 @@ fn sync_scroll_js(scroll_id: &str, scroll_top: f64) -> String {
 
 /// Keydown filter for focusable controls the grid contains but does not own:
 /// the `<thead>` (filter inputs, the select-all checkbox, header buttons), the
-/// row selection checkboxes, the toolbars and the footer (pagination, page
-/// input, export buttons). `Space`, `Enter` and `Tab` keep their native
+/// row selection checkboxes, controls a host cell renderer puts in a data
+/// cell, the toolbars and the footer (pagination, page input, export
+/// buttons). `Space`, `Enter` and `Tab` keep their native
 /// meaning there (type a space, tick a checkbox, press a button, move focus
 /// on), so they never reach the grid's key handler, which would prevent them
 /// and act on the cursor instead (issue #51 review round 2).
@@ -5443,6 +5446,13 @@ fn data_td<TRow: Clone + PartialEq + 'static>(
             ondoubleclick: move |_| {
                 handle.start_edit(row_id, col_id);
             },
+            // Controls a host cell renderer puts here (a button, an input)
+            // keep Space, Enter and Tab. Without this the grouped key
+            // handler prevents Space and Enter (0.2.3 prevented neither) and
+            // Enter opens the cell editor. Only keydowns from a focused
+            // element inside this cell pass through the <td>; grid keys come
+            // from the keyboard container.
+            onkeydown: move |e: KeyboardEvent| keep_native_control_keys(&e),
             onmouseenter: move |_| {
                 if *fill_drag_active.peek() {
                     fill_hover.set(Some((row_index, col_id)));

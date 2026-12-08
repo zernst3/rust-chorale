@@ -159,9 +159,10 @@ the footer's pagination, page input and export buttons. On them, `Space`,
 box, press the button, move focus on) and never reach the grid's key handler,
 so they never start an edit, toggle a group or move the cursor.
 
-Controls that a custom cell renderer puts inside a cell are host content: stop
-`keydown` propagation in them for the keys they handle, or the grid acts on
-those keys too.
+The same holds for controls that a custom cell renderer puts inside a data
+cell. Other keys on them (arrows, `Home` / `End`, shortcuts) still reach the
+grid, so a control that handles one of those stops `keydown` propagation for
+it itself.
 
 ## Scroll-follow (Dioxus)
 
