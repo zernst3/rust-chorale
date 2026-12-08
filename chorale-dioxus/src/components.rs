@@ -5951,7 +5951,12 @@ mod tests {
             .all(|(_, c, v)| *c == ColumnId("score") && *v == CellValue::Integer(1)));
         // A header as the source fills nothing.
         let src = chorale_core::RangeSelection::single(3, ColumnId("score"));
-        assert!(super::grouped_fill_targets(&s, &view, &src, 4, ColumnId("score")).is_empty());
+        let targets = super::grouped_fill_targets(&s, &view, &src, 4, ColumnId("score"));
+        assert_eq!(
+            targets,
+            Vec::new(),
+            "a header as the fill source fills nothing"
+        );
     }
 
     // ---- grouped_move_target --------------------------------------------------

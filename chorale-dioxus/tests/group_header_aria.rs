@@ -49,7 +49,7 @@ fn header_rows_stay_out_of_row_height_measurement() {
                 .map(|t| t.split('>').next().unwrap_or(""))
                 .filter(|t| t.contains("aria-expanded"))
                 .collect();
-            assert!(!headers.is_empty());
+            assert_ne!(headers.len(), 0, "no header row rendered");
             for tag in headers {
                 assert!(
                     !tag.contains("data-chorale-index="),
@@ -230,7 +230,7 @@ fn treegrid_exposes_row_count_and_row_index() {
             .filter(|t| !t.contains("data-chorale-") && !html.is_empty())
             .collect();
         if virtualized {
-            assert!(!spacers.is_empty());
+            assert_ne!(spacers.len(), 0, "virtualized table renders no spacer");
         }
         for tag in spacers {
             if tag.contains("aria-rowindex=\"1\"") {
