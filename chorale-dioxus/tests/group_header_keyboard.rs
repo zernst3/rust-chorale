@@ -710,9 +710,7 @@ fn tab_on_a_row_checkbox_moves_on_instead_of_jumping_back() {
         ..Cfg::default()
     });
     h.set_active(11, "name");
-    let boxes = h.plain_checkboxes();
-    // boxes[0] is the select-all checkbox; boxes[1] is the first row's.
-    let row_box = boxes[1];
+    let row_box = h.row_checkboxes()[0];
     let before = h.eval_count();
     let default = h.press_default(row_box, Key::Tab, Modifiers::empty());
     let refocus = h
@@ -728,8 +726,11 @@ fn tab_on_a_row_checkbox_moves_on_instead_of_jumping_back() {
 }
 
 /// H2: Space, Enter and Tab on a filter input, the select-all and row
-/// checkboxes and a pagination button keep their native meaning: no
-/// `prevent_default`, no cell edit, no group toggle, no cursor move.
+/// checkboxes, a pagination button and the page input keep their native
+/// meaning: no `prevent_default`, no cell edit, no group toggle, no cursor
+/// move. The `<thead>` and the footer each carry their own keydown filter,
+/// so each needs its own control here: removing either filter fails this
+/// test.
 #[test]
 fn space_enter_and_tab_on_table_controls_keep_their_native_meaning() {
     for (what, header_cursor) in [("data row", false), ("header row", true)] {
@@ -744,8 +745,11 @@ fn space_enter_and_tab_on_table_controls_keep_their_native_meaning() {
         } else {
             (13, "name")
         };
-        let boxes = h.plain_checkboxes();
-        let filter = h.first_listener("input").expect("filter input");
+        let filter = h.filter_input();
+        let select_all = h.select_all_checkbox();
+        let row_box = h.row_checkboxes()[0];
+        let page_input = h.page_input();
+        assert_ne!(filter, page_input, "the filter input is in the <thead>");
         let next_page = h
             .listeners
             .iter()
@@ -761,9 +765,10 @@ fn space_enter_and_tab_on_table_controls_keep_their_native_meaning() {
             .expect("pagination button");
         let controls = [
             ("filter input", filter),
-            ("select-all checkbox", boxes[0]),
-            ("row checkbox", boxes[1]),
+            ("select-all checkbox", select_all),
+            ("row checkbox", row_box),
             ("pagination button", next_page),
+            ("page input", page_input),
         ];
         for (name, el) in controls {
             for key in [Key::Character(" ".into()), Key::Enter, Key::Tab] {

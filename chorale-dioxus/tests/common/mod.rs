@@ -244,6 +244,8 @@ pub struct Harness {
     pub styles: HashMap<ElementId, String>,
     /// (event name, element id) of every live listener.
     pub listeners: Vec<(String, ElementId)>,
+    /// The fixture config, so a finder can replay it on a scratch harness.
+    pub cfg: Cfg,
 }
 
 pub fn null_reply() -> Reply {
@@ -262,7 +264,7 @@ impl Harness {
         let dom = VirtualDom::new_with_props(
             app,
             Props {
-                cfg,
+                cfg: cfg.clone(),
                 slot: slot.clone(),
             },
         );
@@ -282,6 +284,7 @@ impl Harness {
             dom_ids: HashMap::new(),
             styles: HashMap::new(),
             listeners: Vec::new(),
+            cfg,
         };
         let muts = h.dom.rebuild_to_vec();
         h.record(&muts);
@@ -446,23 +449,85 @@ impl Harness {
             .collect()
     }
 
-    /// Element ids of `change` listeners on elements without a dynamic id:
-    /// the select-all checkbox (first, with selection on) and the row
-    /// checkboxes, in document order. Valid right after `Harness::new`.
+    /// Names of the live listeners on `element`.
+    fn listener_names(&self, element: ElementId) -> Vec<&str> {
+        self.listeners
+            .iter()
+            .filter(|(_, id)| *id == element)
+            .map(|(n, _)| n.as_str())
+            .collect()
+    }
+
+    /// Element ids of the checkboxes without a dynamic id: the select-all
+    /// checkbox and the row checkboxes, the elements whose only listener is
+    /// `change`. The footer's page input also listens to `change`, but it
+    /// listens to `input` too, so it is left out. Listener creation order is
+    /// not document order (the footer is created before the `<thead>`), so
+    /// use `select_all_checkbox` and `row_checkboxes` to tell them apart.
+    /// Valid right after `Harness::new`.
     pub fn plain_checkboxes(&self) -> Vec<ElementId> {
         self.listeners
             .iter()
-            .filter(|(n, id)| n == "change" && !self.dom_ids.contains_key(id))
+            .filter(|(n, id)| {
+                n == "change"
+                    && !self.dom_ids.contains_key(id)
+                    && self.listener_names(*id) == ["change"]
+            })
             .map(|(_, id)| *id)
             .collect()
     }
 
-    /// Element id of the first listener named `name`.
-    pub fn first_listener(&self, name: &str) -> Option<ElementId> {
-        self.listeners
+    /// The `<thead>` select-all checkbox, found by what it does: of the
+    /// `plain_checkboxes`, the one whose change selects every row. Each
+    /// candidate is tried on a scratch harness built from the same config,
+    /// which assigns the same element ids. Valid right after `Harness::new`.
+    pub fn select_all_checkbox(&self) -> ElementId {
+        let total = dataset().len();
+        self.plain_checkboxes()
+            .into_iter()
+            .find(|el| {
+                let mut scratch = Harness::new(self.cfg.clone());
+                let data = dioxus_html::SerializedFormData::new("true".into(), Vec::new());
+                scratch.fire("change", Box::new(data), *el);
+                scratch.state().selection.len() == total
+            })
+            .expect("select-all checkbox (selection on)")
+    }
+
+    /// The row selection checkboxes in creation order, which for the rows
+    /// of one render is document order. Valid right after `Harness::new`.
+    pub fn row_checkboxes(&self) -> Vec<ElementId> {
+        let all = self.select_all_checkbox();
+        self.plain_checkboxes()
+            .into_iter()
+            .filter(|el| *el != all)
+            .collect()
+    }
+
+    /// The filter row's text input: the only element whose sole listener is
+    /// `input` (the footer's page input also listens to `change`).
+    pub fn filter_input(&self) -> ElementId {
+        let found: Vec<ElementId> = self
+            .listeners
             .iter()
-            .find(|(n, _)| n == name)
+            .filter(|(n, id)| n == "input" && self.listener_names(*id) == ["input"])
             .map(|(_, id)| *id)
+            .collect();
+        assert_eq!(found.len(), 1, "exactly one filter input (filter on)");
+        found[0]
+    }
+
+    /// The footer's go-to-page number input (listens to `input` and
+    /// `change`).
+    pub fn page_input(&self) -> ElementId {
+        let found: Vec<ElementId> = self
+            .listeners
+            .iter()
+            .filter(|(n, id)| n == "input" && self.listener_names(*id) == ["input", "change"])
+            .map(|(_, id)| *id)
+            .collect();
+        assert_eq!(found.len(), 1, "exactly one page input");
+        found[0]
     }
 
     /// Plain left click on `element`.
