@@ -4554,6 +4554,71 @@ fn aggregator_prefix<TRow>(kind: Option<&AggregatorKind<TRow>>) -> &'static str 
     }
 }
 
+/// Inline styles of a host-rendered group header: the `<tr>`, the `<td>`
+/// that holds the chevron and the host content, and the content `<span>`.
+struct HostHeaderStyles {
+    tr: String,
+    td: String,
+    content: String,
+}
+
+/// Styles of a host-rendered group header in Virtualized (`virtualized`) or
+/// Paged grouped mode.
+///
+/// Virtualized pins the row to `row_height` and clips the host content, since
+/// the scroll math assumes one fixed row height. The content cap sits a little
+/// under the row height and the line height is fixed, because a td's height is
+/// only a minimum: a full-height inline box plus the line's own leading would
+/// push the row taller. `height` on a `<tr>` is only a minimum too, so the cell
+/// is pinned as data cells are.
+///
+/// Two rules keep a header drawn right when it stays mounted across a grouped
+/// pagination switch, which rewrites its `style` in place (issue 63). The
+/// Dioxus 0.7 web interpreter's `style` setter saves each old property, sets
+/// the attribute, then puts back each saved property that now reads empty.
+/// - Both modes declare the same properties, Paged with the values it had
+///   before 0.2.4 left them out (`height: auto`, `overflow: visible` and so
+///   on), so no Virtualized property outlives a switch to Paged.
+/// - Colors from a `var(..)` go in longhands (`background-color`,
+///   `border-bottom-color`). The properties of a shorthand declared with
+///   `var(..)` always read empty there, so the setter removed them and the
+///   header showed the white table surface.
+fn host_header_styles(virtualized: bool, row_height: f64, indent: usize) -> HostHeaderStyles {
+    const TR: &str = "background-color: var(--chorale-group-header-bg, #f0f4ff); font-weight: 600;";
+    const CONTENT: &str = "display: inline-block; vertical-align: middle;";
+    let td = format!(
+        "padding: 0.4rem 1rem 0.4rem {indent}px; border-bottom-width: 1px; \
+         border-bottom-style: solid; border-bottom-color: var(--chorale-group-header-border, #dce4ff); \
+         font-size: 0.875rem;"
+    );
+    if virtualized {
+        let max_height = (row_height - 4.0).max(0.0);
+        HostHeaderStyles {
+            tr: format!("{TR} height: {row_height}px;"),
+            td: format!(
+                "{td} height: {row_height}px; box-sizing: border-box; white-space: nowrap; \
+                 padding-block: 0; line-height: 1.25;"
+            ),
+            content: format!(
+                "{CONTENT} max-width: calc(100% - 1.5rem); max-height: {max_height}px; \
+                 line-height: 1.25; overflow: hidden; white-space: nowrap;"
+            ),
+        }
+    } else {
+        HostHeaderStyles {
+            tr: format!("{TR} height: auto;"),
+            td: format!(
+                "{td} height: auto; box-sizing: content-box; white-space: inherit; \
+                 padding-block: 0.4rem; line-height: inherit;"
+            ),
+            content: format!(
+                "{CONTENT} max-width: none; max-height: none; line-height: inherit; \
+                 overflow: visible; white-space: inherit;"
+            ),
+        }
+    }
+}
+
 /// Render a single group-header `<tr>`.
 ///
 /// Clicking the row calls `toggle_group` on the handle. With a host renderer
@@ -4649,38 +4714,11 @@ fn group_header_tr<TRow: Clone + PartialEq + 'static>(
             row_count,
             is_collapsed,
         });
-        let tr_style = if virtualized {
-            format!(
-                "background: var(--chorale-group-header-bg, #f0f4ff); font-weight: 600; \
-                 height: {row_height}px;"
-            )
-        } else {
-            "background: var(--chorale-group-header-bg, #f0f4ff); font-weight: 600;".to_owned()
-        };
-        // Virtualized: the content span clips so host content cannot grow the row
-        // (the scroll math assumes one fixed row height).
-        // The cap sits a little under the row height and the line height is
-        // fixed, because a td's height is only a minimum: a full-height inline
-        // box plus the line's own leading would push the row taller.
-        let content_style = if virtualized {
-            let max_height = (row_height - 4.0).max(0.0);
-            format!(
-                "display: inline-block; vertical-align: middle; max-width: calc(100% - 1.5rem); \
-                 max-height: {max_height}px; line-height: 1.25; overflow: hidden; \
-                 white-space: nowrap;"
-            )
-        } else {
-            "display: inline-block; vertical-align: middle;".to_owned()
-        };
-        // `height` on a <tr> is only a minimum: pin the cell too, as data cells do.
-        let fixed_td = if virtualized {
-            format!(
-                "height: {row_height}px; box-sizing: border-box; white-space: nowrap; \
-                 padding-block: 0; line-height: 1.25;"
-            )
-        } else {
-            String::new()
-        };
+        let HostHeaderStyles {
+            tr: tr_style,
+            td: cell_style,
+            content: content_style,
+        } = host_header_styles(virtualized, row_height, indent);
         let toggle_key = key.clone();
         // Accessible names: the host's visible label is usually the bare group
         // label, so the chevron says what it does. An empty label drops the
@@ -4729,8 +4767,7 @@ fn group_header_tr<TRow: Clone + PartialEq + 'static>(
                 }
                 td {
                     colspan: "{col_count - usize::from(selection_enabled)}",
-                    style: "padding: 0.4rem 1rem 0.4rem {indent}px; \
-                            border-bottom: 1px solid var(--chorale-group-header-border, #dce4ff); font-size: 0.875rem; {fixed_td}",
+                    style: "{cell_style}",
                     button {
                         id: "{tg_id}",
                         class: "chorale-group-toggle",
@@ -7321,10 +7358,73 @@ mod tests {
         assert!(body.contains("max-width: calc(100% - 1.5rem);"));
         assert!(!body.contains("max-width: 90%"));
         let (flat, _) = render_ssr(true, false, true);
-        // The chevron's 24px target size (`min-height`) is not a row height.
-        let flat_body = tbody(&flat).replace("min-height:", "");
+        // Paged declares the same properties with their initial values (issue
+        // 63), so it pins no height and clips nothing. The chevron's 24px
+        // target size (`min-height`) is not a row height.
+        let flat_body = tbody(&flat)
+            .replace("min-height:", "")
+            .replace("line-height:", "")
+            .replace("height: auto;", "")
+            .replace("max-height: none;", "");
         assert!(!flat_body.contains("height:"), "{flat_body}");
         assert!(!tbody(&flat).contains("overflow: hidden"));
+        assert!(tbody(&flat).contains("overflow: visible;"));
+    }
+
+    /// Issue 63: a host header that stays mounted across a grouped
+    /// pagination switch gets its `style` rewritten in place. Both modes
+    /// declare the same properties, so none outlives the switch, and no
+    /// shorthand takes a `var(..)` value, which the Dioxus 0.7 web
+    /// interpreter's `style` setter drops on a rewrite.
+    #[test]
+    fn host_header_styles_survive_a_rewrite() {
+        const SHORTHANDS: &[&str] = &[
+            "background",
+            "border",
+            "border-bottom",
+            "outline",
+            "padding",
+            "padding-block",
+            "margin",
+            "font",
+            "overflow",
+        ];
+        fn decls(style: &str) -> Vec<(String, String)> {
+            style
+                .split(';')
+                .filter_map(|d| d.split_once(':'))
+                .map(|(p, v)| (p.trim().to_owned(), v.trim().to_owned()))
+                .collect()
+        }
+        fn names(style: &str) -> Vec<String> {
+            let mut n: Vec<String> = decls(style).into_iter().map(|(p, _)| p).collect();
+            n.sort();
+            n
+        }
+        for indent in [0, 16] {
+            let v = super::host_header_styles(true, 40.0, indent);
+            let p = super::host_header_styles(false, 40.0, indent);
+            for (part, virt, paged) in [
+                ("tr", &v.tr, &p.tr),
+                ("td", &v.td, &p.td),
+                ("content", &v.content, &p.content),
+            ] {
+                assert_eq!(names(virt), names(paged), "{part}: {virt} | {paged}");
+                for (prop, value) in decls(virt).into_iter().chain(decls(paged)) {
+                    assert!(
+                        !(SHORTHANDS.contains(&prop.as_str()) && value.contains("var(")),
+                        "{part}: shorthand {prop} takes {value}"
+                    );
+                }
+            }
+            assert!(v
+                .tr
+                .contains("background-color: var(--chorale-group-header-bg, #f0f4ff);"));
+            assert!(p
+                .tr
+                .contains("background-color: var(--chorale-group-header-bg, #f0f4ff);"));
+            assert!(p.tr.contains("height: auto;"));
+        }
     }
 
     thread_local! {
