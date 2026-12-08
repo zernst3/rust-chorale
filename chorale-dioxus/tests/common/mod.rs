@@ -70,6 +70,11 @@ pub struct Cfg {
     /// A `CellRenderer` on the name column that renders a button (DOM id
     /// `cell-btn-<name>`) and a text input (`cell-input-<name>`) in each cell.
     pub cell_controls: bool,
+    /// The column visibility toolbar (`column_toolbar`).
+    pub column_toolbar: bool,
+    /// A `selection_toolbar` slot holding one button (DOM id
+    /// `selection-toolbar-btn`).
+    pub selection_toolbar: bool,
 }
 
 /// Props for the fixture app. `slot` hands the table handle back to the test.
@@ -143,6 +148,13 @@ pub fn app(props: Props) -> Element {
         }
     });
     let detail_cb = Callback::new(|item: Item| rsx! { p { "detail {item.name}" } });
+    // A dynamic `id` (interpolated) so the harness records it.
+    let toolbar_id = "selection-toolbar-btn";
+    let selection_toolbar = props.cfg.selection_toolbar.then(|| {
+        rsx! {
+            button { id: "{toolbar_id}", onclick: move |_| {}, "Delete selected" }
+        }
+    });
     let mut renderers: HashMap<ColumnId, CellRenderer> = HashMap::new();
     if props.cfg.cell_controls {
         let controls: CellRenderer = std::sync::Arc::new(|val: &CellValue| {
@@ -166,6 +178,8 @@ pub fn app(props: Props) -> Element {
             filter_enabled: props.cfg.filter,
             variable_row_height: props.cfg.variable,
             cell_renderers: CellRenderers::new(renderers),
+            column_toolbar: props.cfg.column_toolbar,
+            selection_toolbar: selection_toolbar,
         }
     }
 }
@@ -536,10 +550,39 @@ impl Harness {
     /// of one render is document order. Valid right after `Harness::new`.
     pub fn row_checkboxes(&self) -> Vec<ElementId> {
         let all = self.select_all_checkbox();
+        let toolbar = self.column_toolbar_checkboxes();
         self.plain_checkboxes()
             .into_iter()
-            .filter(|el| *el != all)
+            .filter(|el| *el != all && !toolbar.contains(el))
             .collect()
+    }
+
+    /// The column visibility toolbar's checkboxes, found by what they do:
+    /// of the `plain_checkboxes`, those whose change hides a column (tried
+    /// on a scratch harness, like `select_all_checkbox`). Empty unless
+    /// `Cfg::column_toolbar`. Valid right after `Harness::new`.
+    pub fn column_toolbar_checkboxes(&self) -> Vec<ElementId> {
+        if !self.cfg.column_toolbar {
+            return Vec::new();
+        }
+        // One checkbox per column: stop trying candidates once all are found.
+        // The toolbar's listeners are created after the rows' and the
+        // select-all's, so try from the end.
+        let columns = self.state().columns.len();
+        let mut found = Vec::new();
+        for el in self.plain_checkboxes().into_iter().rev() {
+            if found.len() == columns {
+                break;
+            }
+            let mut scratch = Harness::new(self.cfg.clone());
+            let data = dioxus_html::SerializedFormData::new("false".into(), Vec::new());
+            scratch.fire("change", Box::new(data), el);
+            if scratch.state().column_visibility.values().any(|v| !v) {
+                found.push(el);
+            }
+        }
+        found.reverse();
+        found
     }
 
     /// The filter row's text input: the only element whose sole listener is

@@ -726,11 +726,12 @@ fn tab_on_a_row_checkbox_moves_on_instead_of_jumping_back() {
 }
 
 /// H2: Space, Enter and Tab on a filter input, the select-all and row
-/// checkboxes, a pagination button and the page input keep their native
+/// checkboxes, a pagination button, the page input, a column toolbar
+/// checkbox and a button in the selection toolbar keep their native
 /// meaning: no `prevent_default`, no cell edit, no group toggle, no cursor
-/// move. The `<thead>` and the footer each carry their own keydown filter,
-/// so each needs its own control here: removing either filter fails this
-/// test.
+/// move. The `<thead>`, the footer, the column toolbar and the selection
+/// toolbar each carry their own keydown filter, so each needs its own
+/// control here: removing any one filter fails this test.
 #[test]
 fn space_enter_and_tab_on_table_controls_keep_their_native_meaning() {
     for (what, header_cursor) in [("data row", false), ("header row", true)] {
@@ -738,6 +739,8 @@ fn space_enter_and_tab_on_table_controls_keep_their_native_meaning() {
             selection: true,
             filter: true,
             editable: true,
+            column_toolbar: true,
+            selection_toolbar: true,
             ..Cfg::default()
         });
         let (row, col) = if header_cursor {
@@ -750,6 +753,10 @@ fn space_enter_and_tab_on_table_controls_keep_their_native_meaning() {
         let row_box = h.row_checkboxes()[0];
         let page_input = h.page_input();
         assert_ne!(filter, page_input, "the filter input is in the <thead>");
+        let column_box = h.column_toolbar_checkboxes()[0];
+        let toolbar_button = h
+            .element_by_dom_id("selection-toolbar-btn")
+            .expect("button in the selection toolbar");
         let next_page = h
             .listeners
             .iter()
@@ -769,6 +776,8 @@ fn space_enter_and_tab_on_table_controls_keep_their_native_meaning() {
             ("row checkbox", row_box),
             ("pagination button", next_page),
             ("page input", page_input),
+            ("column toolbar checkbox", column_box),
+            ("selection toolbar button", toolbar_button),
         ];
         for (name, el) in controls {
             for key in [Key::Character(" ".into()), Key::Enter, Key::Tab] {
