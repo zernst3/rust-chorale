@@ -1,7 +1,7 @@
 //! Shared harness for the grouped-table keyboard and scroll tests (issue #51).
 //!
 //! It mounts the real `Table` in a `VirtualDom`, reads the element ids of its
-//! event listeners from the mutation stream, and sends events (keydown,
+//! event listeners from the mutation stream and sends events (keydown,
 //! scroll, focus, click) through `Runtime::handle_event` the way a renderer
 //! does. A fake `Document` records every `eval` script the table runs and
 //! answers measurement scripts with geometry chosen by the test, so the

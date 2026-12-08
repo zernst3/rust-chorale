@@ -3,7 +3,9 @@
 //! Run with: `dx serve --package group-header-hook`. See README.md for the
 //! numbered "what to try" list.
 
-use chorale_core::{CellValue, ColumnDef, ColumnId, GroupedPaginationMode, RowId, TableState};
+use chorale_core::{
+    CellValue, ColumnDef, ColumnId, FilterKind, GroupedPaginationMode, RowId, TableState,
+};
 use chorale_dioxus::{use_table, GroupHeaderContext, Table};
 use dioxus::prelude::*;
 
@@ -39,7 +41,8 @@ fn columns() -> Vec<ColumnDef<Item>> {
         }),
         ColumnDef::new(ColumnId("name"), "Name", |r: &Item| {
             CellValue::Text(r.name.clone())
-        }),
+        })
+        .filter(FilterKind::Text),
         ColumnDef::new(ColumnId("qty"), "Qty", |r: &Item| CellValue::Integer(r.qty)),
     ]
 }
@@ -100,6 +103,7 @@ fn App() -> Element {
     });
     let mut hook_on = use_signal(|| true);
     let mut selection_on = use_signal(|| false);
+    let mut filter_on = use_signal(|| false);
     let mut mounted = use_signal(|| true);
     let mut focus_desc = use_signal(|| "(nothing focused)".to_string());
     let mut remount_log = use_signal(String::new);
@@ -200,6 +204,14 @@ fn App() -> Element {
                     " Selection "
                 }
                 label {
+                    input {
+                        r#type: "checkbox",
+                        checked: *filter_on.read(),
+                        onchange: move |_| { let v = *filter_on.read(); filter_on.set(!v); },
+                    }
+                    " Filter row "
+                }
+                label {
                     " Grouped pagination: "
                     select {
                         aria_label: "Grouped pagination",
@@ -259,6 +271,7 @@ fn App() -> Element {
                 Table {
                     handle: table,
                     selection_enabled: *selection_on.read(),
+                    filter_enabled: *filter_on.read(),
                     group_header_renderer: if *hook_on.read() { Some(header_cb) } else { None },
                 }
             }

@@ -7,9 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-08
+
+Group header content, group header rows as keyboard stops and group header fixes, from hand-testing the new group header hook. Most of it is in the Dioxus adapter; `chorale-core` gains `set_grouped_pagination` and a `collapse_all_groups` fix, and both adapters now require `chorale-core` 0.2.4.
+
 ### Added
 
-- **`group_header_renderer` prop on the Dioxus `<Table>` (dioxus only).** An optional `Callback<GroupHeaderContext, Element>` that renders the content of each group header. Default `None` renders exactly what 0.2.3 did.
+- **`group_header_renderer` prop on the Dioxus `<Table>` (dioxus only).** An optional `Callback<GroupHeaderContext, Element>` that renders the content of each group header. Default `None` renders what 0.2.3 did, plus the treegrid attributes listed in the #51 entry under Changed.
   - The host element replaces the label, row count and aggregates inside `span.chorale-group-header-content`. Chorale keeps the `<tr>`, its key and class, the selection checkbox and the indentation. The host renders its own aggregates.
   - The chevron becomes a `<button class="chorale-group-toggle" aria-expanded>` of at least 24 by 24 px. It focuses itself on click and works with Enter and Space. Its accessible name is "Toggle group {label}" ("Toggle group" when the label is empty). The group checkbox is named "Select group {label}" the same way.
   - The row-level click toggle is not attached. A host calls `handle.toggle_group(ctx.key)`.
@@ -22,10 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`chorale-dioxus` and `chorale-leptos` require `chorale-core` 0.2.4** (was 0.2.2), because both handles now call `chorale_core::set_grouped_pagination`.
 - Branded the project "by Cantus Works": the authors field in `Cargo.toml` and the copyright lines in `LICENSE-MIT` and `LICENSE-APACHE` now read `Cantus Works (Zachary Ernst)`, and the README carries a "by Cantus Works" line. Metadata and wording only; no code changes.
-
-### Changed
-
 - **Dioxus: grouped keyboard navigation and scroll-follow (#51).** Keyboard behavior and markup change in ways a host app can notice. Grouped tables are affected with or without `group_header_renderer`; ungrouped `Paged` and virtualized tables are affected by the scroll-follow and Tab changes.
   - **Header rows are arrow-key stops (ARIA treegrid).** `↑` / `↓` stop on every group header row. With the cursor on a header, `←` collapses the group, `→` expands it, `Enter` and `Space` toggle it (`F2` does nothing there) and `Tab` moves DOM focus into the header's first control (the group checkbox, else the chevron with a host renderer).
   - **Tab where the cursor cannot move.** In four cases the browser default runs, and focus moves to the next focusable element in document order (for `Shift` + `Tab`, the previous one). That element can still be inside the table, such as a header control, a row checkbox, a filter input or a pagination button, or it can be the next element on the page. The four cases:
@@ -52,7 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     - map the `range` rows of `on_copy` and `on_paste` (and `ActiveCell::row_idx`, for example from `on_tab_to_editable`) through `visible_grouped_view` in grouped tables;
     - update snapshot tests of grouped tables;
     - in controls a custom cell renderer puts in a cell (buttons, inputs, selects), stop `keydown` propagation for the keys the control handles, since the grid's key handler acts on every key that reaches it.
-  - **Adapters.** Dioxus only. `chorale-leptos` is unchanged and keeps the 0.2.3 behavior: its cursor can land on a group header row with nothing drawn, and its grouped rows have no treegrid attributes.
+  - **Adapters.** Dioxus only. `chorale-leptos` keeps the 0.2.3 keyboard behavior: its cursor can land on a group header row with nothing drawn, and its grouped rows have no treegrid attributes.
 
 ### Fixed
 
@@ -62,8 +64,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - In `Virtualized` grouped mode the cursor could not pass the page size (50 rows), and a click on a row past it put the cursor on row 49.
   - `Enter` on a grouped data row edited a different row.
   - `Shift` + arrows, `Ctrl`/`Cmd` + `A`, copy, paste, fill and `Enter` on the detail expander resolved grouped rows through the ungrouped view, so they acted on other rows.
-  - With a cell active, `Enter` on a pagination or export button started a cell edit.
+  - With a cell active, `Enter` in a filter input, on a checkbox or on a pagination or export button started a cell edit.
   - Arrowing down let the active row leave the screen for several presses before anything scrolled.
+  - In `Virtualized` mode with the built-in header, `Ctrl` + `End` could leave the last row partly below the table's edge: the browser clamped the far jump's scroll write and scroll-follow took the clamp for a user scroll. Each write now reads back the `scrollTop` the browser applied.
+- **Dioxus: a group header with a host renderer keeps its background after a grouped pagination switch (issue 63).** A header that stayed mounted across a switch to `Virtualized` was drawn white (the table surface) instead of `--chorale-group-header-bg`, most visibly when it was the active row. The switch rewrites the header row's inline `style`, and the Dioxus 0.7 web interpreter's style setter drops a `background: var(..)` shorthand on a rewrite. After switching back to `Paged`, such a header also kept the fixed `Virtualized` height and content clip. The host header's `<tr>`, cell and content span now set colors through longhands (`background-color`, `border-bottom-color`) and declare the same properties in both modes (`Paged` with `height: auto`, `overflow: visible` and the like). Host snapshot tests of hook headers will change. The built-in header (hook off) was not affected and its markup is unchanged.
 - **Switching grouped pagination on page 0 now redraws the table (dioxus and leptos).** `grouped_pagination` was missing from the memo key behind the grouped view, so a switch made while `page` was already 0 kept showing the other mode's rows: Virtualized rendered only the first page's groups, and DataRowsOnly rendered the whole unsliced tree. The mode is now part of the key in both adapters (PERF-1), and the DOM `scrollTop` is synced to 0 on the switch.
 - **`collapse_all_groups` collapses every group in the default `DataRowsOnly` paging (core).** It used to collect group keys from the current page only, so groups past that page stayed open. It now walks the full grouped tree. `expand_all_groups` was not affected.
 - **A remounted `Table` restores its saved scroll offset, and a page change always lands at the top.** On mount the page effect forced the DOM `scrollTop` to 0 while `state.scroll_top` kept the saved offset, so a table remounted with saved state showed blank spacers. It now writes the state's `scroll_top` on mount only (via the pure `sync_scroll_js` helper) and a literal 0 on every later page change. Caveat: before this release the effect always wrote 0 on mount, so a host that seeds a nonzero `scroll_top` into the state it mounts with now gets that offset on first paint. A host that writes `page` through `handle.signal()` no longer depends on `scroll_top` being 0 at that moment, as long as the DOM offset differs from 0 (a write that leaves both at 0 fires no scroll event, so a stale state offset can remain). The `set_rows` docs now say it drops selection and scroll, and that hosts patch single rows with `update_row`.

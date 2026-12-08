@@ -124,7 +124,7 @@ row is never a copy, paste or fill target. When a group is collapsed or
 expanded by mouse or by the host, the cursor stays on its row, or moves to its
 group's header when that group collapsed.
 
-The Leptos adapter is unchanged and keeps the 0.2.3 behavior: in a grouped
+The Leptos adapter keeps the 0.2.3 keyboard behavior: in a grouped
 table its cursor can still land on a header row with no outline drawn.
 
 ### Row model

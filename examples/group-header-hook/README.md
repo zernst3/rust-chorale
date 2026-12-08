@@ -14,7 +14,7 @@ Open the address `dx` prints. The pale blue panel above the table shows the focu
 
 ## What to try
 
-Items 1 to 8 and 10 map to steps in section 16a of `docs/QA.md`: item 1 to step 1, 2 to 2, 3 to 3, 4 to 4, 5 to 5 (Tab order), 6 and 7 to the Enter, Space, arrow and Ctrl+A parts of step 5, 8 to step 6 and 10 to step 7. Items 14 to 23 map to steps 8 to 17 (header rows, scroll-follow and accessibility, issue #51). Item 13 is the edge case. Items 9, 11 and 12 have no 16a counterpart.
+Section 16a of `docs/QA.md` is the full 0.2.4 hand test and runs on this page; follow it for the release. The items below are a quicker tour. Items 1 to 13 cover the hook (16a part A), items 14 to 23 header rows as keyboard stops, scroll-follow and accessibility (issue #51, part B), item 24 the table's own controls and item 25 the header colors (issue 63, part C).
 
 1. Leave "group_header_renderer on" checked. Each header shows the group name, a row count, a select and a Close or Open button. The expected result is that these replace the built-in label, count and aggregates.
 2. Click the pale blue background of a header, or the group name. The group does not collapse, because the row has no click toggle with a host renderer.
@@ -42,6 +42,8 @@ Items 14 to 23 cover keyboard navigation over header rows, scroll-follow and acc
 21. Tab where the cursor cannot move: click a cell in the Qty column (the last column) and press Tab. Focus moves to the next focusable element (the focused element panel names it) instead of staying on the cell. Click a cell in the Group column (the first column) and press Shift+Tab: focus moves to the previous focusable element. With the cursor on a header row, Shift+Tab does the same. Turn Selection on, put the cursor on a header row and press Tab several times: focus goes to the group checkbox, then down the row checkboxes, and never jumps back to the header. Space on a row checkbox ticks it.
 22. Hook on and Selection on: put the cursor on a header row, press Tab (focus is on the group checkbox), then press Left. The group collapses, the cursor is on that header and focus is back on the grid. Press Tab, then Space: the checkbox ticks and the group stays as it was. Do the same from the chevron.
 23. Switch to Virtualized, scroll the table well down (past Group 005) with the mouse and click a data cell there. The active cell row index in the panel is that row's index (above 49), not 49. Collapse the cursor's group with its chevron: the cursor moves to that group's header.
+24. Turn Selection and "Filter row" on and click a data cell. Space on a row checkbox or the select-all checkbox ticks it, Enter on the next page button (›) changes the page, and a space typed in the Name filter goes into the filter. None of them starts a cell edit or toggles a group.
+25. Header colors: put the cursor on the Group 000 header, click its chevron twice, then switch "Grouped pagination" to Virtualized and back. Every header stays pale blue the whole time, Group 000 included (before 0.2.4 the headers that stayed on screen turned white after the switch). Do it with the hook off too.
 
 ## Comparing the hook off against 0.2.3
 

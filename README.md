@@ -17,11 +17,17 @@ planned for future releases. Inspired by
 
 ## Status
 
-The current release is **v0.2.3**: `chorale-core`, `chorale-dioxus`, and
-`chorale-leptos` are published at v0.2.3 (and `chorale-derive` at v0.2.0 — its
-macro is unchanged since 0.2.0) on crates.io. v0.2.3 is a dogfooding pass:
-it fixes nested-grouping expand/collapse dropping the parent header (#36, a
-shared `chorale-core` bug affecting both adapters) and adds an **expand-all /
+The current release is **v0.2.4**: `chorale-core`, `chorale-dioxus` and
+`chorale-leptos` are published at v0.2.4 (and `chorale-derive` at v0.2.0, whose
+macro is unchanged since 0.2.0) on crates.io. v0.2.4 adds **custom group header
+content** (`group_header_renderer`, Dioxus) and `set_grouped_pagination` on both
+handles. In Dioxus grouped tables the **group header rows are keyboard stops**
+(ARIA treegrid) and the active row stays on screen after every key (#51). It
+fixes `collapse_all_groups` past the first page, the redraw after a grouped
+pagination switch on page 0 and a group header drawn white after a mode switch
+(issue 63). v0.2.3 was a dogfooding pass:
+it fixed nested-grouping expand/collapse dropping the parent header (#36, a
+shared `chorale-core` bug affecting both adapters) and added an **expand-all /
 collapse-all group toggle**, a **per-row conditional styling hook** (`row_class`,
 #32), a **set-filter for list-valued cells** (`MultiSelectContains`, #35),
 **per-group "select all"** with a tri-state header checkbox (#31), and three
@@ -308,7 +314,9 @@ items land via opt-in props or transitions; nothing was removed.
   call `handle.toggle_group(ctx.key.clone())` from your own control. Build the
   callback with `use_callback` and read signals inside it. Do not call hooks
   in it (put stateful UI in a `#[component]` it returns). In `Virtualized`
-  mode a header is pinned to `row_height`. Default `None` renders the
+  mode a header is pinned to `row_height`; switching back to `Paged` releases
+  it. A header paints `--chorale-group-header-bg` in both modes, including
+  after a switch and under the keyboard cursor. Default `None` renders the
   built-in header.
 
   ```rust
@@ -411,7 +419,7 @@ back. Where `Tab` cannot move the cursor, the browser moves focus to the next
 focusable element, which can be another control in the table. `Space`, `Enter`
 and `Tab` on the table's own controls (filters, checkboxes, pagination) keep
 their native meaning.
-The Leptos adapter is unchanged and keeps the 0.2.3 behavior: in a grouped
+The Leptos adapter keeps the 0.2.3 keyboard behavior: in a grouped
 table its cursor can still land on a header row with no outline drawn, and the
 group rows have no treegrid attributes.
 

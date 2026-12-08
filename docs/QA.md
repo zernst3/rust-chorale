@@ -372,115 +372,236 @@ toggle in `leptos-qa-harness`.
 
 ---
 
-### 16a. Group header content (`group_header_renderer`, dioxus only)
+### 16a. Group headers, header-row navigation and header colors (0.2.4)
 
-**Setup:** `dx serve --package qa-harness`, then enable **Grouping & Aggregation**,
-then **Group header content**. Not available in `leptos-qa-harness`.
+This is the whole hand test for 0.2.4. Part A covers the group header hook
+and grouped pagination (PR 62), part B header rows as keyboard stops and
+scroll-follow (issue #51, PR 52), part C the header colors (issue 63). Each
+step tests one behavior and says what to expect. Use a fresh browser tab for
+each part.
 
-**Happy path:**
-1. Each group header shows the role label, a small select and a
-   `Toggle (n)` button instead of the built-in label, count and aggregates.
-   The selection checkbox cell (with **Selection** on) and the depth
-   indentation are unchanged.
-2. Click the header row background or the label text. The group does NOT
-   collapse (no row-level click toggle).
-3. Click the `▼` chevron: the group collapses; click `▶`: it expands. The
-   chevron is a button named "Toggle group {role}" (`aria-expanded` follows
-   the state), and `F2` on it does not start a cell edit.
-4. Click the `Toggle (n)` button: the group toggles (host calls
-   `handle.toggle_group`).
-5. Click the chevron (it focuses itself, including in Safari and macOS
-   Firefox), then press `Tab`: focus moves to the select, then the `Toggle`
-   button (with **Selection** on, `Shift+Tab` from the chevron reaches the
-   group checkbox). `Tab` from a grid cell does not enter the header; each
-   header adds its own tab stops. `Enter` or `Space` on the chevron toggles
-   it; arrow keys, `Ctrl+C` and `Ctrl+A` still reach the grid and move focus
-   back to the grid first. After clicking the host `Toggle` button, arrows and
-   `Ctrl+A` do nothing until a data cell is clicked.
-6. Focus the select and press arrow keys, letters, `Enter`: the grid's active
-   cell and selection do not move (the content span stops `keydown`).
-7. With **Grouping & Aggregation** and **Group header content** on and
-   **Grouped pagination** at `DataRowsOnly`, stay on page 1. Expected: page 1
-   shows one role header (the first role in data order) with 50 rows, and the
-   page controls are visible. Switch **Grouped pagination** to `Virtualized`
-   without changing the page. Expected: the page controls disappear, the
-   scroll area becomes far taller than one page (about 400,000 px, which is
-   10,018 rows of 40 px, plus the column header row) and scrolling from top to
-   bottom passes all 8 role headers (Engineer, Designer, Manager, Analyst,
-   Director, Coordinator, Developer, Architect) with all 10,010 rows between
-   them. Every header row keeps the same fixed height and content never grows
-   the row (focus outlines inside host content may clip). Switch back to
-   `DataRowsOnly`: the page controls return and page 1 shows one role header
-   and 50 rows again.
+**Dioxus test page.** Install the Dioxus CLI once with `cargo install
+dioxus-cli`, then from the repository root run `dx serve --package
+group-header-hook` and open the address `dx` prints. The page has 300 groups
+("Group 000" to "Group 299") of 10 rows each, 3,000 rows in all. The pale
+blue panel above the table shows the focused element, the active cell row
+index, the active row (header or data row, and whether it is fully visible in
+the table and in the window) and `scroll_top`. The row index counts header
+rows: in Paged mode on page 1, Group 000's header is row 0, Item 0 is row 1
+and Group 001's header is row 11.
 
-**Header rows and scroll-follow (issue #51).** Setup: `dx serve --package
-group-header-hook` (items 14 to 23 of its README). Run steps 8 to 17 with
-"group_header_renderer on" checked and again unchecked, unless a step says
-otherwise. The panel above the table shows the active row index and whether
-that row is fully visible in the table and in the window.
+**Leptos harness.** Install trunk once with `cargo install trunk`, then run
+`cd examples/leptos-qa-harness && trunk serve --open`.
 
-8. Click a data cell in the first row of a group, then press `↑`. The cursor
-   lands on the group's header row and the whole row shows the active-cell
-   outline. `↓` returns to the data row in the same column, and `↓` from a
-   group's last data row stops on the next header.
-9. With the cursor on a header row: `←` collapses the group, `→` expands it,
-   `Enter` and `Space` toggle it. The cursor stays on the header. `↓` from a
-   collapsed header goes to the next header.
-10. With the cursor on a header row, press `Tab`: focus moves to the header's
-    first control (the group checkbox with **Selection** on, the chevron with
-    the hook on and **Selection** off). With the hook off and **Selection**
-    off the header has no controls and focus moves to the next focusable
-    element (a row checkbox or pagination button inside the table, or the
-    next element on the page). An arrow key on the chevron returns focus to
-    the grid.
-11. Scroll-follow, `Paged`: shorten the browser window until the table's
-    bottom edge is below it. Press `↓` 20 times or more across several
-    headers, then `↑`, `Page Down`, `Ctrl+End` and `Ctrl+Home`. After every
-    key the active row is fully visible, below the sticky header and inside
-    the window (the panel says "yes" twice).
-12. Scroll-follow, `Virtualized`: switch **Grouped pagination** and repeat
-    step 11. `Ctrl+End` reaches the last row of the last group (Item 2999)
-    and every `Page Down` (50 rows, headers included) keeps the row visible.
-13. Hook on only: focus a header's select and press arrows, letters, `Enter`
-    and `Space`: the cursor does not move and the group does not toggle (step
-    6 still holds).
-14. Accessibility: with the cursor on a header row, the focused keyboard
-    container's `aria-activedescendant` names that row (Chrome DevTools,
-    Accessibility pane, shows a row with `aria-expanded`); on a data row it
-    names the active cell (a gridcell). A screen reader reads each new row or
-    cell as the cursor moves.
-15. `Tab` in the last column and `Shift+Tab` in the first column, and
-    `Shift+Tab` on a header row, hand focus to the browser: it moves to the
-    next (previous) focusable element, which can be a control inside the
-    table. With **Selection** on and the cursor on a header, `Tab` goes to the
-    group checkbox, then on through the row checkboxes without ever jumping
-    back to the header. `Space` on a row checkbox ticks it; `Enter` on the
-    `Next` page button changes page and starts no edit.
-16. Hook on, **Selection** on: `Tab` from a header row to its checkbox, then
-    `←`: the group collapses, the cursor is on that header and focus is back
-    on the grid. `Space` on the checkbox ticks it and leaves the group as it
-    was. The chevron behaves the same.
-17. `Virtualized`: scroll down past row 49 with the mouse and click a data
-    cell: the active row index is that row's (above 49). Collapse the
-    cursor's group with its chevron: the cursor moves to that header.
+#### A. Group header content and grouped pagination (Dioxus test page, then Leptos)
+
+Start with "group_header_renderer on" checked, Selection off and "Grouped
+pagination" at "Paged (DataRowsOnly)".
+
+1. Open the page. Expected: page 1 shows Group 000 to Group 004 with 10 rows
+   each, the page controls are under the table, "group_header_renderer on" is
+   checked and "Grouped pagination" reads "Paged (DataRowsOnly)".
+2. Look at any header. Expected: the group name, the row count, a select and
+   a Close or Open button, in place of the built-in label, count and
+   aggregates.
+3. Click the pale blue background of a header, then its group name.
+   Expected: the group does not collapse.
+4. Click the chevron of Group 000, then click it again. Expected: the group
+   collapses and the arrow turns from down to right, then it expands again.
+5. In the browser console run
+   `document.querySelector('button.chorale-group-toggle').getAttribute('aria-label')`.
+   Expected: `Toggle group Group 000`.
+6. Click the host Close or Open button of a group. Expected: the group
+   toggles.
+7. Click the chevron of Group 001, then press Tab twice. Expected: focus
+   moves to that header's select, then to its host button. The panel names
+   each one.
+8. Turn Selection on, click the chevron of Group 001 (it toggles the group;
+   click again to expand), then press Shift+Tab. Expected: focus is on the
+   group checkbox. Turn Selection off.
+9. Focus the chevron of Group 001 and press Enter, then Space, then F2.
+   Expected: Enter and Space each toggle the group; F2 does nothing and the
+   active cell row index does not change.
+10. Click a data cell, click the chevron of Group 002 (row 22), then press
+    Down. Expected: the cursor moves from Group 002's header to Item 20
+    (row 23), so arrow keys reach the grid. Focus is back on the grid.
+    Then press Ctrl+A. Expected: every cell on the page is highlighted.
+11. Focus a header select and press the arrow keys, letters and Enter.
+    Expected: the select reacts, the active cell row index does not change
+    and no cell edit starts.
+12. Stay on page 1 and switch "Grouped pagination" to Virtualized.
+    Expected at once, with no scrolling first: the page controls are gone and
+    the table scrolls. In the console run
+    `document.querySelector('[id^="chorale-scroll-"]:not([id$="-kb"])').scrollHeight`.
+    Expected: about 132,040 (3,300 rows of 40 px plus the column header row).
+    Then run
+    `const el = document.querySelector('[id^="chorale-scroll-"]:not([id$="-kb"])'); el.scrollTop = el.scrollHeight;`.
+    Expected: the last header reads "Group 299", every header has the same
+    height and long host content is clipped (narrow the window to see it).
+13. Scroll to the top and switch back to "Paged (DataRowsOnly)". Expected:
+    the page controls return, page 1 shows 5 groups of 10 rows and the
+    `scroll_top` readout is 0.
+14. On page 1 press "Collapse all". Expected: all 300 groups collapse. In the
+    console, `document.querySelectorAll('tr.chorale-group-header').length`
+    reads 300.
+15. Press "Expand all", go to page 3, then press "Collapse all". Expected:
+    the console count is 300 again. Press "Expand all". Expected: page 3
+    shows its own 5 groups with their rows.
+16. Switch to Virtualized and press "Collapse all". Expected: the scroll
+    height is about 12,040 (300 headers of 40 px plus the column header row)
+    and the last header is "Group 299", collapsed. Press "Expand all".
+17. Still in Virtualized, scroll down, note `scroll_top`, then press "Unmount
+    and remount table". Expected: the table comes back at the same position,
+    the DOM `scrollTop` before and after (printed beside the button) is
+    equal and there is no blank space.
+18. Switch to Paged, stay on page 1, scroll the table down about 800 px, then
+    switch to Virtualized. Expected: Group 000 sits at the top with no blank
+    band, and the DOM `scrollTop` (the scroll height command above, with
+    `scrollTop` in place of `scrollHeight`) reads 0. Switch back to Paged.
+19. Uncheck "group_header_renderer on". Expected: the headers show the
+    built-in label, count and a plain chevron, and a click anywhere on a
+    header row toggles its group.
+20. Leptos harness: turn on "Grouping & Aggregation" and leave "Grouped
+    pagination" at DataRowsOnly. Expected: page 1 shows one role header with
+    50 rows and the page controls.
+21. Leptos harness: switch "Grouped pagination" to Virtualized without
+    changing the page, then back. Expected: on the switch the page controls
+    disappear at once and the table scrolls through all 8 role headers with
+    about 10,010 rows between them; on the switch back the page controls
+    return and page 1 shows one role header and 50 rows.
+
+#### B. Header rows as keyboard stops and scroll-follow (Dioxus test page)
+
+Reload the page. Run each step with "group_header_renderer on" checked and
+again unchecked, unless the step says otherwise. Selection is off unless the
+step turns it on.
+
+22. Click Item 1 in Group 000 (row 2), then press Up twice. Expected: the
+    cursor is on the Group 000 header row (row 0): the whole row has the blue
+    cursor outline and the panel says "Active row: header". Press Down.
+    Expected: the cursor is on Item 0 (row 1), in the column you started in.
+23. Click Item 9 (row 10) and press Down. Expected: the cursor stops on the
+    Group 001 header (row 11) with the outline; the next Down goes to Item 10
+    (row 12).
+24. With the cursor on a header row, press Left, then Right. Expected: Left
+    collapses the group and Right expands it; the cursor stays on the header.
+25. With the cursor on a header row, press Enter, then Space, then F2.
+    Expected: Enter and Space each toggle the group; F2 does nothing.
+26. Collapse a group with Left, then press Down. Expected: the cursor goes
+    straight to the next header.
+27. With the cursor on a header row, press Tab. Expected: with the hook on
+    and Selection off, focus moves to the chevron, and further Tabs reach the
+    select and the host button; with Selection on (hook on or off), focus
+    moves to the group checkbox first; with the hook off and Selection off,
+    the header has no controls and focus moves to the next focusable element
+    (the panel names it). In Chrome that can be the table's own scroll area,
+    `div #chorale-scroll-...`, which Chrome makes focusable when it holds no
+    focusable element; Tab again goes on.
+28. Hook on, Selection on: put the cursor on a header row, press Tab (focus
+    is on the group checkbox), then press Left. Expected: the group
+    collapses, the cursor is on that header and focus is back on the grid.
+    Press Right to expand, Tab, then Space. Expected: the checkbox ticks and
+    the group stays open. Repeat from the chevron. Expected: the same.
+29. Hook on only: with the cursor on a header row, focus that header's select
+    and press the arrow keys, letters, Enter and Space. Expected: the cursor
+    does not move and the group does not toggle.
+30. Click a cell in the Qty column (the last column) and press Tab, click a
+    cell in the Group column (the first column) and press Shift+Tab, then put
+    the cursor on a header and press Shift+Tab. Expected: each time focus
+    leaves the grid for the next (or previous) focusable element in the
+    page, which the panel names (it can be a control inside the table, or
+    the scroll area as in step 27), and the cursor does not move.
+31. Turn Selection on, put the cursor on a header row and press Tab several
+    times. Expected: focus goes to the group checkbox (with the hook on, then
+    the chevron, the select and the host button), then down the row
+    checkboxes one by one, and never jumps back to the header.
+32. Selection on, Filter row on, a data cell active. Press Space on a row
+    checkbox, Space on the select-all checkbox, Enter on the next page
+    button (›) and Enter in the "Go to" input after typing 4, then type
+    `Item 1` (with its space) in the Name filter. Expected: Space ticks each
+    checkbox, Enter on › changes the page, Enter in the input goes to page
+    4, the filter receives the space, and no cell edit starts and no group
+    toggles. Clear the filter and turn Selection and Filter row off.
+33. Click a data cell on page 1 and press Ctrl+A, then Ctrl+C, and paste into
+    a text editor. Expected: every cell on the page is highlighted, headers
+    included in the span, and the paste has 50 lines, Item 0 to Item 49,
+    with no header text. In Virtualized mode Ctrl+A spans every row to
+    Item 2999.
+34. Click Item 8 (row 9) and press Shift+Down three times. Expected: the
+    highlighted range runs from Item 8 across the Group 001 header to Item
+    10.
+35. Switch to Virtualized, scroll well past Group 005 with the mouse and
+    click a data cell there. Expected: the active cell row index is that
+    row's own index (above 49), not 49.
+36. Collapse the cursor's group with its chevron (hook on) or by clicking
+    its header row (hook off). Expected: the cursor moves to that group's
+    header.
+37. Scroll-follow, Paged: make the browser window short enough that the
+    bottom of the table is below the window edge. Click Item 0, press Down
+    20 times or more across several headers, then Up back to the top, Page
+    Down, Ctrl+End and Ctrl+Home. Expected: after every key the panel says
+    "fully visible in table: yes, in window: yes". The window reveal is
+    checked by automated tests only through script text, so this step is
+    its real check.
+38. Scroll-follow, Virtualized: switch to Virtualized and repeat step 37.
+    Expected: the same after every key; Ctrl+End reaches Item 2999 in Group
+    299 and each Page Down moves 50 rows, headers included. Do it with the
+    hook off too: there Ctrl+End must also leave Item 2999 fully visible
+    (it used to stop about 10 px short of the table's bottom edge).
+39. In the console run
+    `document.documentElement.style.scrollBehavior = 'smooth'; document.querySelector('[id^="chorale-scroll-"]:not([id$="-kb"])').style.scrollBehavior = 'smooth';`
+    and repeat step 37. Expected: the same; reveal writes are instant.
+    Reload the page afterwards.
+40. Press Down, then at once scroll the table with the mouse wheel.
+    Expected: the view stays where the wheel left it; scroll-follow never
+    pulls a mouse scroll back.
+41. Open Chrome DevTools, Elements panel, Accessibility pane (or use a screen
+    reader). Arrow onto a header row, then onto a data row. Expected: the
+    focused keyboard container's `aria-activedescendant` names the header
+    row (a row with `aria-expanded`), then the active cell (a gridcell with
+    the item's text). A screen reader reads each new row or cell.
+
+The variable-row-height case of scroll-follow (review round 2, M2) needs rows
+of different heights, which this page does not have. It is covered by the
+automated test `variable_height_page_down_reveal_survives_the_anchor_write`.
+
+#### C. Header colors (Dioxus test page)
+
+Reload the page. Hook on, Selection off, Paged. In the console,
+`[...document.querySelectorAll('tr[data-chorale-group-index]')].map(t => getComputedStyle(t).backgroundColor)`
+lists the color of every rendered header; pale blue is `rgb(240, 244, 255)`.
+
+42. Click the chevron of Group 000 twice, click Item 0 and press Up so the
+    cursor is on the Group 000 header. Expected: every header, Group 000
+    included, is pale blue, and Group 000 also has the blue cursor outline.
+43. Switch "Grouped pagination" to Virtualized. Expected: every header is
+    still pale blue, Group 000 included (before 0.2.4 the headers that stayed
+    on screen, Group 000 among them, turned white). The console list has
+    only `rgb(240, 244, 255)`.
+44. Switch back to Paged. Expected: every header is pale blue, and
+    `document.querySelector('tr[data-chorale-group-index="0"]').style.height`
+    reads `auto`, not `40px`.
+45. Press "Collapse all", expand Group 007 with its chevron, click the
+    chevron of Group 000, then switch to Virtualized (the sequence the bug
+    was found with). Expected: every header on screen is pale blue, Group
+    000 included; scroll down past Group 007 and every header stays pale
+    blue.
+46. Uncheck "group_header_renderer on" and repeat steps 42 to 44 (click the
+    header row instead of the chevron). Expected: the same pale blue
+    headers; the built-in header was never affected.
 
 **Edge cases:**
-- Toggle **Group header content** off: headers return to the default look and
-  the whole row toggles on click again.
-- Screen reader: the grouped `<table>` has `role="treegrid"` and
-  `aria-rowcount`; rows carry `aria-rowindex` and `aria-level`, header rows
-  also `aria-expanded`. Focus stays on the grid container, whose
-  `aria-activedescendant` names the active row or cell; while virtualization
-  has that row unmounted, nothing is named.
+- A screen reader reads the grouped `<table>` as a treegrid
+  (`aria-rowcount`), its rows with `aria-rowindex` and `aria-level`, and
+  header rows with `aria-expanded`. While virtualization has the active row
+  unmounted, `aria-activedescendant` names nothing.
 - Ungrouped tables: arrow keys keep the active row on screen too, which can
-  scroll the page, and `Tab` in the last column hands focus to the browser.
-- Outer scrollers: automated tests check the reveal in the window and in an
-  ancestor scroller only through the script text, so this hand test must
-  cover it. Shorten the window (step 11) and, if you have one, put the table
-  in a narrow scrolling host: after every arrow the active row is on screen in
-  each.
-- `scroll-behavior: smooth` on the page or the table: steps 11 and 12 still
-  hold (reveal writes are instant).
+  scroll the page, and Tab in the last column moves focus on.
+- If you have one, put the table in a narrow scrolling host: after every
+  arrow the active row is on screen in the host scroller and the window.
+- The `qa-harness` example (`dx serve --package qa-harness`, "Grouping &
+  Aggregation", then "Group header content") shows the same hook on 8 role
+  groups.
 
 ---
 

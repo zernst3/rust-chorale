@@ -19,7 +19,7 @@ default = []
 xlsx = ["chorale-core/xlsx"]
 
 [dependencies]
-chorale-core = { path = "../chorale-core", version = "0.2.2" }
+chorale-core = { path = "../chorale-core", version = "0.2.4" }
 dioxus = { version = "0.7", default-features = false, features = ["macro", "html", "hooks", "signals", "document"] }
 
 [dev-dependencies]

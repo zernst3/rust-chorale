@@ -3593,7 +3593,7 @@ fn data_tr<TRow: Clone + PartialEq + 'static>(
 ) -> Element {
     let aria_level = grouped.map(|(level, _)| level);
     let aria_rowindex = grouped.map(|(_, rowindex)| rowindex);
-    // Ids for aria-activedescendant (issue #51): every grouped row, and the
+    // Ids for aria-activedescendant (issue #51): every grouped row and the
     // cell that holds the keyboard cursor.
     let row_dom_id = grouped.map(|_| grouped_row_dom_id(kb_id, row_index));
     let cell_dom_id = |col: ColumnId| {
