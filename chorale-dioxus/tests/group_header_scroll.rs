@@ -466,8 +466,8 @@ fn window_scroll_during_reveal_verification_is_not_undone() {
             }
             if js.contains("chorale:reveal-row") {
                 // Outer offset (window.scrollY plus ancestor scrollTops)
-                // after the reveal.
-                return serde_json::json!(100.0);
+                // after the reveal, then the container's scrollTop.
+                return serde_json::json!([100.0, *scroll.borrow()]);
             }
             if !js.contains("chorale:measure-row") {
                 return serde_json::Value::Null;
@@ -651,7 +651,7 @@ fn variable_height_page_down_reveal_survives_the_anchor_write() {
                 }
             }
             if js.contains("chorale:reveal-row") {
-                return serde_json::json!(0.0);
+                return serde_json::json!([0.0, *scroll.borrow()]);
             }
             if js.contains("parts.join") {
                 // The VIRT-2 measurement: after the reveal's first scroll, rows

@@ -2364,9 +2364,12 @@ fn measure_row_js(scroll_id: &str, row_idx: usize, wait_for_render: bool) -> Str
 /// what scrolls (a table taller than the window in Paged mode).
 ///
 /// Vertical only: `scrollIntoView` would also scroll horizontally and reset
-/// the grid's horizontal scroll position. Sends back the outer scroll offset
-/// it leaves (as [`measure_row_js`] computes it), so a later measurement can
-/// tell a user scroll of the page from the reveal's own. The
+/// the grid's horizontal scroll position. Sends back `[outer, scroll_top]`:
+/// the outer scroll offset it leaves (as [`measure_row_js`] computes it), so
+/// a later measurement can tell a user scroll of the page from the reveal's
+/// own, and the container's `scrollTop` after the write. The browser clamps a
+/// write past the scroll range, so the value it applied can differ from the
+/// one written; a later measurement compares against the applied one. The
 /// `chorale:reveal-row` marker lets tests recognize the script.
 fn reveal_row_js(scroll_id: &str, row_idx: usize, scroll_top: Option<f64>) -> String {
     let sel = body_row_selector(row_idx);
@@ -2395,7 +2398,7 @@ fn reveal_row_js(scroll_id: &str, row_idx: usize, scroll_top: Option<f64>) -> St
          }}\
          let outer = window.scrollY || 0;\
          for (let p = el.parentElement; p && p !== document.documentElement; p = p.parentElement) outer += p.scrollTop;\
-         dioxus.send(outer); }} else dioxus.send(0);"
+         dioxus.send([outer, el.scrollTop]); }} else dioxus.send([0]);"
     )
 }
 
@@ -2405,8 +2408,11 @@ type ProgrammaticScroll = std::rc::Rc<std::cell::Cell<Option<f64>>>;
 
 /// JS that sets the container's `scrollTop` to `scroll_top` instantly, even
 /// under `scroll-behavior: smooth` (an animated write would read back as a
-/// value in between, which scroll-follow would take for a user scroll). The
-/// `chorale:scroll-to` marker lets tests recognize the script.
+/// value in between, which scroll-follow would take for a user scroll).
+/// Sends back the `scrollTop` the browser applied, which is less than the
+/// value written when the write passes the scroll range (the browser clamps
+/// it), or `null` when the container is missing. The `chorale:scroll-to`
+/// marker lets tests recognize the script.
 fn instant_scroll_js(scroll_id: &str, scroll_top: f64) -> String {
     let scroll_top = if scroll_top.is_finite() {
         scroll_top
@@ -2415,7 +2421,8 @@ fn instant_scroll_js(scroll_id: &str, scroll_top: f64) -> String {
     };
     format!(
         "/*chorale:scroll-to*/ const el = document.getElementById('{scroll_id}'); \
-         if (el) el.scrollTo({{ top: {scroll_top}, behavior: 'instant' }});"
+         if (el) {{ el.scrollTo({{ top: {scroll_top}, behavior: 'instant' }}); dioxus.send(el.scrollTop); }} \
+         else dioxus.send(null);"
     )
 }
 
@@ -2552,10 +2559,13 @@ fn ensure_active_row_visible<TRow: Clone + PartialEq + 'static>(
                         programmatic.set(Some(t));
                     }
                     let mut reveal = dioxus::document::eval(&reveal_row_js(&cid, row_idx, target));
-                    if target.is_none() {
+                    let Some(t) = target else {
                         return;
-                    }
-                    last_outer = reveal.recv::<f64>().await.ok().filter(|x| x.is_finite());
+                    };
+                    let sent = reveal.recv::<Vec<f64>>().await.ok().unwrap_or_default();
+                    last_outer = sent.first().copied().filter(|x| x.is_finite());
+                    let applied = sent.get(1).copied().filter(|x| x.is_finite());
+                    note_applied_scroll(handle, &programmatic, &mut last_written, t, applied);
                     // A scroll write re-slices a virtualized window; rows
                     // rendered at heights other than row_height (the default
                     // group header) then shift. Measure again to verify.
@@ -2583,7 +2593,12 @@ fn ensure_active_row_visible<TRow: Clone + PartialEq + 'static>(
                     handle.set_scroll(t);
                     last_written = Some(t);
                     programmatic.set(Some(t));
-                    dioxus::document::eval(&instant_scroll_js(&cid, t));
+                    let applied = dioxus::document::eval(&instant_scroll_js(&cid, t))
+                        .recv::<f64>()
+                        .await
+                        .ok()
+                        .filter(|x| x.is_finite());
+                    note_applied_scroll(handle, &programmatic, &mut last_written, t, applied);
                 }
                 None => {
                     if let Some(t) = scroll_top_to_reveal_row(
@@ -2604,6 +2619,30 @@ fn ensure_active_row_visible<TRow: Clone + PartialEq + 'static>(
             }
         }
     });
+}
+
+/// Record the `scrollTop` the browser applied after [`ensure_active_row_visible`]
+/// wrote `written`. A write past the scroll range is clamped (in Virtualized
+/// mode a far jump's estimate can pass the range the browser has before the
+/// far window renders), and the next measurement would otherwise take the
+/// clamped value for a user scroll and end the reveal with the row partly
+/// hidden. `None` (an older reply or no container) keeps `written`.
+fn note_applied_scroll<TRow: Clone + PartialEq + 'static>(
+    handle: UseTableHandle<TRow>,
+    programmatic: &ProgrammaticScroll,
+    last_written: &mut Option<f64>,
+    written: f64,
+    applied: Option<f64>,
+) {
+    let Some(a) = applied else {
+        return;
+    };
+    if (a - written).abs() <= USER_SCROLL_SLACK_PX {
+        return;
+    }
+    handle.set_scroll(a);
+    *last_written = Some(a);
+    programmatic.set(Some(a));
 }
 
 // ---------------------------------------------------------------------------
