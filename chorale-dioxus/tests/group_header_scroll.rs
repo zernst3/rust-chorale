@@ -158,6 +158,95 @@ fn virtualized_far_jump_estimates_then_corrects_from_measurement() {
     }
 }
 
+/// Virtualized, built-in header: header rows render shorter than
+/// `row_height`, so the estimate for a far jump can pass the scroll range the
+/// browser has before the far window renders. The browser clamps that write
+/// to its maximum; once the window renders, the range grows. The clamp is not
+/// a user scroll: the reveal goes on and brings the row fully into view.
+/// Found in Chromium on the group-header-hook page: Ctrl+End in Virtualized
+/// mode with the hook off left Item 2999 10 px below the table's bottom edge.
+#[test]
+fn clamped_scroll_write_is_not_taken_for_a_user_scroll() {
+    // Scroll range before the far window renders, and after.
+    const MAX_BEFORE: f64 = 3000.0;
+    const MAX_AFTER: f64 = 3100.0;
+    // Where the last row really is once rendered (content coordinates).
+    const REAL_TOP: f64 = 3560.0;
+    let measures = Rc::new(RefCell::new(0_usize));
+    let scroll = Rc::new(RefCell::new(0.0_f64));
+    let reply: Reply = {
+        let measures = measures.clone();
+        let scroll = scroll.clone();
+        Rc::new(move |js: &str| {
+            // The far window renders after the estimate write, before the
+            // second measurement.
+            let max = if *measures.borrow() >= 2 {
+                MAX_AFTER
+            } else {
+                MAX_BEFORE
+            };
+            if let Some(v) = script_scroll_write(js) {
+                *scroll.borrow_mut() = v.clamp(0.0, max);
+            }
+            let st = *scroll.borrow();
+            if js.contains("chorale:reveal-row") {
+                // Outer offset, then the scrollTop the browser applied.
+                return serde_json::json!([0.0, st]);
+            }
+            if js.contains("chorale:scroll-to") {
+                return serde_json::json!(st);
+            }
+            if !js.contains("chorale:measure-row") {
+                return serde_json::Value::Null;
+            }
+            let n = {
+                let mut m = measures.borrow_mut();
+                *m += 1;
+                *m
+            };
+            let st = *scroll.borrow();
+            if n == 1 {
+                serde_json::json!([0, 0, 0, st, CLIENT_H, THEAD_H, THEAD_H, 0.0])
+            } else {
+                serde_json::json!([1, REAL_TOP, DATA_H, st, CLIENT_H, THEAD_H, THEAD_H, 0.0])
+            }
+        })
+    };
+    let mut h = Harness::with_reply(
+        Cfg {
+            virtualized: true,
+            ..Cfg::default()
+        },
+        reply,
+    );
+    h.set_active(0, "name");
+    let before = h.eval_count();
+    h.press_mod(Key::End, Modifiers::CONTROL);
+    let last = view_of(&h.state()).len() - 1;
+    assert_eq!(h.active().unwrap().row_idx, last);
+    let writes: Vec<f64> = h
+        .evals_since(before)
+        .iter()
+        .filter_map(|js| script_scroll_write(js))
+        .collect();
+    // The estimate (3061) passes the range the browser has at that moment.
+    assert_eq!(writes.first().copied(), Some(3061.0), "{writes:?}");
+    let expected = REAL_TOP + DATA_H - CLIENT_H;
+    assert!(
+        (*scroll.borrow() - expected).abs() < 0.01,
+        "the clamp at {MAX_BEFORE} was taken for a user scroll: DOM scrollTop {} \
+         (expected {expected}), writes {writes:?}, measurements {}",
+        scroll.borrow(),
+        measures.borrow()
+    );
+    assert!(
+        h.evals_since(before)
+            .iter()
+            .any(|js| js.contains("chorale:reveal-row") && script_row_index(js) == Some(last)),
+        "the row is revealed in outer scrollers too"
+    );
+}
+
 /// Virtualized with the default header: rows render at heights other than
 /// `row_height`, so after a scroll write the window re-slices and the rows
 /// shift. The table measures again after every write and corrects.
