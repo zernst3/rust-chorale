@@ -246,6 +246,10 @@ pub struct Harness {
     pub listeners: Vec<(String, ElementId)>,
     /// The fixture config, so a finder can replay it on a scratch harness.
     pub cfg: Cfg,
+    /// Every `style` value written to each live element since it was
+    /// created, in order. More than one entry means the element's `style`
+    /// was rewritten in place (see `painted_style`).
+    pub style_history: HashMap<ElementId, Vec<String>>,
 }
 
 pub fn null_reply() -> Reply {
@@ -285,6 +289,7 @@ impl Harness {
             styles: HashMap::new(),
             listeners: Vec::new(),
             cfg,
+            style_history: HashMap::new(),
         };
         let muts = h.dom.rebuild_to_vec();
         h.record(&muts);
@@ -305,7 +310,20 @@ impl Harness {
                         self.dom_ids.insert(*id, v.clone());
                     } else if *name == "style" {
                         self.styles.insert(*id, v.clone());
+                        self.style_history.entry(*id).or_default().push(v.clone());
                     }
+                }
+                // A new element under a reused id starts with no attributes,
+                // and a removed one has none left.
+                Mutation::LoadTemplate { id, .. }
+                | Mutation::AssignId { id, .. }
+                | Mutation::CreatePlaceholder { id }
+                | Mutation::CreateTextNode { id, .. }
+                | Mutation::Remove { id }
+                | Mutation::ReplaceWith { id, .. } => {
+                    self.styles.remove(id);
+                    self.dom_ids.remove(id);
+                    self.style_history.remove(id);
                 }
                 Mutation::NewEventListener { name, id } => {
                     self.listeners.push((name.clone(), *id));
@@ -592,6 +610,44 @@ impl Harness {
         dioxus_ssr::render(&self.dom)
     }
 
+    /// The live element whose dynamic `id` attribute is `dom_id`.
+    pub fn element_by_dom_id(&self, dom_id: &str) -> Option<ElementId> {
+        self.dom_ids
+            .iter()
+            .find(|(_, v)| v.as_str() == dom_id)
+            .map(|(id, _)| *id)
+    }
+
+    /// The inline declarations a browser keeps on the element with DOM id
+    /// `dom_id`, as `(property, value)` pairs. The `style` it was created
+    /// with comes from the markup (a static style never changes); every
+    /// later write goes through `apply_style_write`, a model of the Dioxus
+    /// web interpreter's `style` setter. `None` when no element has that id.
+    pub fn painted_style(&self, dom_id: &str) -> Option<Vec<(String, String)>> {
+        let html = self.html();
+        let needle = format!(" id=\"{dom_id}\"");
+        let tag = html.split('<').find(|t| {
+            t.split('>')
+                .next()
+                .is_some_and(|open| open.contains(&needle))
+        })?;
+        let open = tag.split('>').next().unwrap_or("");
+        let history = self
+            .element_by_dom_id(dom_id)
+            .and_then(|el| self.style_history.get(&el))
+            .cloned()
+            .unwrap_or_default();
+        let (first, writes) = match history.split_first() {
+            Some((first, rest)) => (first.clone(), rest.to_vec()),
+            None => (Self::attr(open, "style").unwrap_or_default(), Vec::new()),
+        };
+        let mut decls = parse_style(&first);
+        for w in &writes {
+            decls = apply_style_write(&decls, w);
+        }
+        Some(decls)
+    }
+
     /// Opening tag of the `<tr>` that renders grouped row `idx` (a data row
     /// carries `data-chorale-index`, a header `data-chorale-group-index`).
     pub fn tr_tag(&self, idx: usize) -> Option<String> {
@@ -611,6 +667,80 @@ impl Harness {
     pub fn eval_count(&self) -> usize {
         self.evals.borrow().len()
     }
+}
+
+/// `prop: value;` pairs of an inline style, in order.
+pub fn parse_style(style: &str) -> Vec<(String, String)> {
+    style
+        .split(';')
+        .filter_map(|d| {
+            let (p, v) = d.split_once(':')?;
+            Some((p.trim().to_owned(), v.trim().to_owned()))
+        })
+        .filter(|(p, _)| !p.is_empty())
+        .collect()
+}
+
+/// CSS shorthands that occur in chorale's inline styles.
+const SHORTHANDS: &[&str] = &[
+    "background",
+    "border",
+    "border-top",
+    "border-right",
+    "border-bottom",
+    "border-left",
+    "outline",
+    "padding",
+    "padding-block",
+    "padding-inline",
+    "margin",
+    "font",
+    "overflow",
+];
+
+/// What a browser keeps after the Dioxus 0.7 web interpreter writes `new`
+/// to the `style` of a mounted element whose inline declarations are `old`
+/// (`setAttributeInner` in `dioxus-interpreter-js`, `set_attribute.ts`).
+/// The setter saves every old property with `getPropertyValue`, sets the
+/// attribute, then calls `setProperty(prop, saved)` for each saved property
+/// that now reads empty. A property of a shorthand declared with `var(..)`
+/// always reads empty (its value waits for substitution), so:
+/// - an old `var()` shorthand that the new style declares with `var()`
+///   again is removed (`setProperty(prop, "")` removes it);
+/// - an old declaration the new style does not have is put back, except an
+///   old `var()` shorthand, which was saved as empty;
+/// - an old plain declaration whose shorthand the new style declares with
+///   `var()` wins over the new one.
+///
+/// Checked in Chromium: rewriting `background: var(--chorale-group-header-bg,
+/// #f0f4ff); font-weight: 600;` with the same value plus `height: 40px;`
+/// leaves `font-weight: 600; height: 40px;` and a transparent background.
+pub fn apply_style_write(old: &[(String, String)], new: &str) -> Vec<(String, String)> {
+    let is_var_shorthand = |p: &str, v: &str| SHORTHANDS.contains(&p) && v.contains("var(");
+    let mut out = parse_style(new);
+    for (p, v) in old {
+        let now = out.iter().position(|(q, _)| q == p);
+        let now_var = now.is_some_and(|i| is_var_shorthand(p, &out[i].1));
+        if is_var_shorthand(p, v) {
+            if now_var {
+                out.retain(|(q, _)| q != p);
+            }
+        } else if now.is_none() {
+            out.push((p.clone(), v.clone()));
+        } else if now_var {
+            if let Some(i) = now {
+                out[i].1.clone_from(v);
+            }
+        }
+    }
+    out
+}
+
+/// The background color an element's inline declarations paint, if any:
+/// `background-color`, else the `background` shorthand.
+pub fn background_of(decls: &[(String, String)]) -> Option<String> {
+    let get = |p: &str| decls.iter().find(|(q, _)| q == p).map(|(_, v)| v.clone());
+    get("background-color").or_else(|| get("background"))
 }
 
 pub fn view_of(s: &TableState<Item>) -> Vec<GroupedRow<Item>> {
