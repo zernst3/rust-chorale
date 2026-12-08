@@ -482,7 +482,7 @@ pub fn Table<TRow: Clone + PartialEq + 'static>(
     ///
     /// Focus outlines inside host content may clip in
     /// virtualized mode. The header controls are focusable, reached by click,
-    /// by Tab while the keyboard cursor is on the header row, or Shift+Tab
+    /// by Tab while the keyboard cursor is on the header row or by Shift+Tab
     /// from below, then Tab moves among the header controls (selection
     /// checkbox, chevron, host controls); Tab from a data cell does not enter
     /// the header, and each header adds its own tab stops. After a

@@ -520,9 +520,9 @@ step turns it on.
     button (›) and Enter in the "Go to" input after typing 4, then type
     `Item 1` (with its space) in the Name filter. Expected: Space ticks each
     checkbox, Enter on › changes the page, Enter in the input goes to page
-    4, the filter receives the space, and no cell edit starts and no group
+    4 and the filter receives the space. No cell edit starts and no group
     toggles. Clear the filter and turn Selection and Filter row off.
-33. Click a data cell on page 1 and press Ctrl+A, then Ctrl+C, and paste into
+33. Click a data cell on page 1 and press Ctrl+A, then Ctrl+C and paste into
     a text editor. Expected: every cell on the page is highlighted, headers
     included in the span, and the paste has 50 lines, Item 0 to Item 49,
     with no header text. In Virtualized mode Ctrl+A spans every row to

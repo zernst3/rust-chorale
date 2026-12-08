@@ -192,7 +192,7 @@ of its own and leaves scrolling to the host.
 When `group_header_renderer` is set, the group chevron is a real
 `<button class="chorale-group-toggle">` and the header row no longer toggles on
 click. The header controls are focusable, reached by click, by `Tab` with the
-cursor on the header row (see above), or `Shift+Tab` from a later tab stop;
+cursor on the header row (see above) or by `Shift+Tab` from a later tab stop;
 `Tab` does NOT enter a header from a data cell. Once focus is inside,
 `Tab` and `Shift+Tab` move natively among the header controls, left to right.
 Each header adds its own tab stops (checkbox, chevron and every focusable host

@@ -261,8 +261,8 @@ items land via opt-in props or transitions; nothing was removed.
 | **Custom cell renderers** + `RenderKind::Badge` | ✅ | ✅ |
 | **Row-aware cell renderers** (full row + value) | — | ✅ |
 | **Row click callback** (`on_row_click`) | — | ✅ |
-| **Custom group-header content** (`group_header_renderer`, Dioxus) | — | ✅ |
-| **Grouped pagination mode** through the handle (`set_grouped_pagination`) | — | ✅ |
+| **Custom group-header content** (`group_header_renderer`, Dioxus) | no | ✅ |
+| **Grouped pagination mode** through the handle (`set_grouped_pagination`) | no | ✅ |
 | **CSV export** (RFC 4180) | ✅ | ✅ |
 | **XLSX export** via `ExportXlsxButton` (feature = `"xlsx"`) | — | ✅ |
 | **User-overridable `Labels`** (i18n) | — | ✅ |
