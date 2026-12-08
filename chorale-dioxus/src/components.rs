@@ -4619,7 +4619,7 @@ struct HostHeaderStyles {
 /// Dioxus 0.7 web interpreter's `style` setter saves each old property, sets
 /// the attribute, then puts back each saved property that now reads empty.
 /// - Both modes declare the same properties, Paged with the values it had
-///   before 0.2.4 left them out (`height: auto`, `overflow: visible` and so
+///   before 0.3.0 left them out (`height: auto`, `overflow: visible` and so
 ///   on), so no Virtualized property outlives a switch to Paged.
 /// - Colors from a `var(..)` go in longhands (`background-color`,
 ///   `border-bottom-color`). The properties of a shorthand declared with
@@ -7005,7 +7005,7 @@ mod tests {
         &html[start..end]
     }
 
-    /// Remove from every `<tr>` opening tag exactly the attributes 0.2.4 adds
+    /// Remove from every `<tr>` opening tag exactly the attributes 0.3.0 adds
     /// for treegrid keyboard navigation (issue #51): `aria-level`,
     /// `aria-expanded`, `data-chorale-active-row`, `data-chorale-group-index`,
     /// `aria-rowindex` and `id` (no 0.2.3 `<tr>` had an id). What remains must
@@ -7039,7 +7039,7 @@ mod tests {
         out
     }
 
-    /// The 0.2.4 additions on the default header, in render order, up to the
+    /// The 0.3.0 additions on the default header, in render order, up to the
     /// row id (whose value starts with the table-unique keyboard-container id).
     /// One `<thead>` row, so body row `index` has `aria-rowindex` `index + 2`.
     fn header_tree_attrs(level: usize, expanded: bool, index: usize) -> String {
@@ -7079,7 +7079,7 @@ mod tests {
         (headers, data)
     }
 
-    // Changed on purpose in 0.2.4 (issue #51): header rows gained treegrid
+    // Changed on purpose in 0.3.0 (issue #51): header rows gained treegrid
     // attributes and a row index so the keyboard cursor can stop on them.
     // Everything else is still the 0.2.3 markup, byte for byte.
     #[test]
@@ -7164,7 +7164,7 @@ mod tests {
                 BASELINE_EXPANDED_0_2_3,
             ),
         ];
-        // Changed on purpose in 0.2.4: see `group_header_default_markup_matches_0_2_3`.
+        // Changed on purpose in 0.3.0: see `group_header_default_markup_matches_0_2_3`.
         let mismatched: Vec<&str> = cases
             .into_iter()
             .filter(|(_, cfg, baseline)| {
@@ -7293,7 +7293,7 @@ mod tests {
             2,
             "{body}"
         );
-        // Each chevron reports the state, and since 0.2.4 (issue #51) so does
+        // Each chevron reports the state, and since 0.3.0 (issue #51) so does
         // each treegrid header row.
         assert_eq!(
             body.matches("class=\"chorale-group-toggle\" type=\"button\" aria-expanded=\"false\"")
@@ -7342,7 +7342,7 @@ mod tests {
         };
         let (_, default_listeners) = render_ssr_cfg(cfg(false));
         let (_, host_listeners) = render_ssr_cfg(cfg(true));
-        // Since 0.2.4 (issue #51) the built-in header's checkbox has a keydown
+        // Since 0.3.0 (issue #51) the built-in header's checkbox has a keydown
         // listener too (Tab from the header row can focus it): one per header.
         let (_, default_no_selection) = render_ssr(true, false, false);
         assert_eq!(

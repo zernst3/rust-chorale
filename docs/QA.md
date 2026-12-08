@@ -372,9 +372,9 @@ toggle in `leptos-qa-harness`.
 
 ---
 
-### 16a. Group headers, header-row navigation and header colors (0.2.4)
+### 16a. Group headers, header-row navigation and header colors (0.3.0)
 
-This is the whole hand test for 0.2.4. Part A covers the group header hook
+This is the whole hand test for 0.3.0. Part A covers the group header hook
 and grouped pagination (PR 62), part B header rows as keyboard stops and
 scroll-follow (issue #51, PR 52), part C the header colors (issue 63). Each
 step tests one behavior and says what to expect. Use a fresh browser tab for
@@ -575,7 +575,7 @@ lists the color of every rendered header; pale blue is `rgb(240, 244, 255)`.
     cursor is on the Group 000 header. Expected: every header, Group 000
     included, is pale blue, and Group 000 also has the blue cursor outline.
 43. Switch "Grouped pagination" to Virtualized. Expected: every header is
-    still pale blue, Group 000 included (before 0.2.4 the headers that stayed
+    still pale blue, Group 000 included (before 0.3.0 the headers that stayed
     on screen, Group 000 among them, turned white). The console list has
     only `rgb(240, 244, 255)`.
 44. Switch back to Paged. Expected: every header is pale blue, and

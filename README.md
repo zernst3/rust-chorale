@@ -17,15 +17,18 @@ planned for future releases. Inspired by
 
 ## Status
 
-The current release is **v0.2.4**: `chorale-core`, `chorale-dioxus` and
-`chorale-leptos` are published at v0.2.4 (and `chorale-derive` at v0.2.0, whose
-macro is unchanged since 0.2.0) on crates.io. v0.2.4 adds **custom group header
+The current release is **v0.3.0**: `chorale-core`, `chorale-dioxus` and
+`chorale-leptos` are published at v0.3.0 (and `chorale-derive` at v0.2.0, whose
+macro is unchanged since 0.2.0) on crates.io. v0.3.0 adds **custom group header
 content** (`group_header_renderer`, Dioxus) and `set_grouped_pagination` on both
 handles. In Dioxus grouped tables the **group header rows are keyboard stops**
-(ARIA treegrid) and the active row stays on screen after every key (#51). It
-fixes `collapse_all_groups` past the first page, the redraw after a grouped
-pagination switch on page 0 and a group header drawn white after a mode switch
-(issue 63). v0.2.3 was a dogfooding pass:
+(ARIA treegrid) and the active row stays on screen after every keyboard
+move (#51). It fixes `collapse_all_groups` past the first page, the redraw
+after a grouped pagination switch on page 0 and a group header drawn white
+after a mode switch (issue 63). It is 0.3.0 because grouped Dioxus tables
+change behavior (the row indexes in the copy, paste and Tab callbacks count
+group header rows); see "What a host app must do" in `CHANGELOG.md` before
+upgrading from 0.2. v0.2.3 was a dogfooding pass:
 it fixed nested-grouping expand/collapse dropping the parent header (#36, a
 shared `chorale-core` bug affecting both adapters) and added an **expand-all /
 collapse-all group toggle**, a **per-row conditional styling hook** (`row_class`,
@@ -214,7 +217,7 @@ let cols = Product::chorale_columns_with_rows(&rows);
 // - status column: MultiSelect with options ["In Stock", "Out of Stock"] (hard-coded, always)
 ```
 
-## What you get in v0.2.x
+## What you get in v0.3.0
 
 ### ⚠ Breaking change from v0.1.0
 
@@ -234,10 +237,10 @@ See [CHANGELOG.md](CHANGELOG.md) for the full migration note.
 
 ### Features by version
 
-Every v0.1.0 feature still works in v0.2.x — these are additive. New
+Every v0.1.0 feature still works in v0.3.0: these are additive. New
 items land via opt-in props or transitions; nothing was removed.
 
-| Feature | v0.1.0 | v0.2.x |
+| Feature | v0.1.0 | v0.3.0 |
 |---|:-:|:-:|
 | **Sort** — single column | ✅ | ✅ |
 | **Sort** — multi-column (Shift+click) with priority badges | — | ✅ |

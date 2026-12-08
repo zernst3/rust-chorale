@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.2.4] - 2026-12-08
+## [0.3.0] - 2026-12-08
 
-Group header content, group header rows as keyboard stops and group header fixes, from hand-testing the new group header hook. Most of it is in the Dioxus adapter; `chorale-core` gains `set_grouped_pagination` and a `collapse_all_groups` fix, and both adapters now require `chorale-core` 0.2.4.
+Group header content, group header rows as keyboard stops and group header fixes, from hand-testing the new group header hook. Most of it is in the Dioxus adapter; `chorale-core` gains `set_grouped_pagination` and a `collapse_all_groups` fix, and both adapters now require `chorale-core` 0.3.0.
+
+This is 0.3.0 rather than 0.2.4 because grouped Dioxus tables change behavior: the row indexes in the copy, paste and Tab callbacks now count group header rows. A `"0.2"` requirement does not pick this release up; upgrading is a choice. No public signature changed. **Upgrading from 0.2:** read "What a host app must do" in the #51 entry under Changed.
 
 ### Added
 
@@ -26,7 +28,7 @@ Group header content, group header rows as keyboard stops and group header fixes
 
 ### Changed
 
-- **`chorale-dioxus` and `chorale-leptos` require `chorale-core` 0.2.4** (was 0.2.2), because both handles now call `chorale_core::set_grouped_pagination`.
+- **`chorale-dioxus` and `chorale-leptos` require `chorale-core` 0.3.0** (was 0.2.2), because both handles now call `chorale_core::set_grouped_pagination`.
 - Branded the project "by Cantus Works": the authors field in `Cargo.toml` and the copyright lines in `LICENSE-MIT` and `LICENSE-APACHE` now read `Cantus Works (Zachary Ernst)`, and the README carries a "by Cantus Works" line. Metadata and wording only; no code changes.
 - **Dioxus: grouped keyboard navigation and scroll-follow (#51).** Keyboard behavior and markup change in ways a host app can notice. Grouped tables are affected with or without `group_header_renderer`; ungrouped `Paged` and virtualized tables are affected by the scroll-follow and Tab changes.
   - **Header rows are arrow-key stops (ARIA treegrid).** `↑` / `↓` stop on every group header row. With the cursor on a header, `←` collapses the group, `→` expands it, `Enter` and `Space` toggle it (`F2` does nothing there) and `Tab` moves DOM focus into the header's first control (the group checkbox, else the chevron with a host renderer).
@@ -287,6 +289,7 @@ Affects both the `chorale_core::toggle_sort` free function and the `UseTableHand
 ### Fixed
 - **chorale-dioxus:** Deselected rows retained blue highlight after checkbox toggled off. The deselected branch of `data_tr` emitted `style=""` which Dioxus 0.7's attribute diff did not reliably propagate as "unset". Fixed by emitting `background: transparent` explicitly so the deselected state always overrides the prior inline style. (`0dea27f`)
 
-[Unreleased]: https://github.com/zernst3/rust-chorale/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/zernst3/rust-chorale/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/zernst3/rust-chorale/compare/v0.2.3...v0.3.0
 [0.2.0]: https://github.com/zernst3/rust-chorale/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/zernst3/rust-chorale/releases/tag/v0.1.0
