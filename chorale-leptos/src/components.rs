@@ -197,6 +197,41 @@ impl PartialEq for ValidateEditFn {
 // ExportXlsxButton
 // ---------------------------------------------------------------------------
 
+/// The fields that decide what `visible_view` and `visible_grouped_view`
+/// return (PERF-1). The `view_key` memo compares this tuple, so anything that
+/// changes either view must be in it.
+fn view_key_of<TRow: Clone>(
+    s: &TableState<TRow>,
+) -> impl Clone + PartialEq + Send + Sync + 'static {
+    (
+        s.page,
+        s.page_size,
+        s.loaded_row_count,
+        s.sort.clone(),
+        s.filters.clone(),
+        s.rows.len(),
+        s.grouping.clone(),
+        s.collapsed_groups.clone(),
+        s.expanded_rows.clone(),
+        // grouped_pagination picks between the paged and the full grouped
+        // view. set_grouped_pagination zeroes `page`, so a switch made on
+        // page 0 changes nothing else here. Mirrors the dioxus view_key.
+        s.grouped_pagination,
+        // data_generation bumps every time update_row mutates row
+        // content. Without this in the tuple, cell edits land in
+        // state.rows but the memo's PartialEq short-circuits and
+        // the cached visible_view is returned forever, so the cell
+        // keeps rendering the pre-edit value until an unrelated
+        // transition happens to bump some other field. Mirrors the
+        // dioxus adapter's view_key.
+        s.data_generation,
+        // column_order changes on drag-and-drop column reorder; the
+        // header/body render path reads it through this memo chain,
+        // so it must invalidate the key too.
+        s.column_order.clone(),
+    )
+}
+
 /// Button that exports the current filtered+sorted view as an XLSX file.
 ///
 /// Requires the `xlsx` feature on both `chorale-leptos` and `chorale-core`,
@@ -2497,33 +2532,7 @@ where
     let sig = handle.signal;
 
     // PERF-1: two-level memo — decouple expensive pipeline from scroll events.
-    let view_key = Memo::new(move |_| {
-        sig.with(|s| {
-            (
-                s.page,
-                s.page_size,
-                s.loaded_row_count,
-                s.sort.clone(),
-                s.filters.clone(),
-                s.rows.len(),
-                s.grouping.clone(),
-                s.collapsed_groups.clone(),
-                s.expanded_rows.clone(),
-                // data_generation bumps every time update_row mutates row
-                // content. Without this in the tuple, cell edits land in
-                // state.rows but the memo's PartialEq short-circuits and
-                // the cached visible_view is returned forever, so the cell
-                // keeps rendering the pre-edit value until an unrelated
-                // transition happens to bump some other field. Mirrors the
-                // dioxus adapter's view_key.
-                s.data_generation,
-                // column_order changes on drag-and-drop column reorder; the
-                // header/body render path reads it through this memo chain,
-                // so it must invalidate the key too.
-                s.column_order.clone(),
-            )
-        })
-    });
+    let view_key = Memo::new(move |_| sig.with(|s| view_key_of(s)));
     let visible = Memo::new(move |_| {
         let _ = view_key.get();
         sig.with_untracked(|s| visible_view(s))
@@ -2535,7 +2544,9 @@ where
 
     // Scroll container NodeRef for programmatic scrollTop reset on page change.
     let scroll_ref: NodeRef<html::Div> = NodeRef::new();
-    let page_memo = Memo::new(move |_| sig.with(|s| s.page));
+    // Keyed on (page, grouped pagination mode): a mode switch on page 0 zeroes
+    // `scroll_top` in state without changing the page, and the DOM must follow.
+    let page_memo = Memo::new(move |_| sig.with(|s| (s.page, s.grouped_pagination)));
     Effect::new(move |_| {
         let _ = page_memo.get();
         if let Some(el) = scroll_ref.get() {
@@ -4188,6 +4199,22 @@ mod tests {
         };
         r(&row, &CellValue::Text("Ada".into()));
         assert_eq!(captured.lock().unwrap().as_deref(), Some("ada@example.com"));
+    }
+
+    #[test]
+    fn view_key_changes_when_grouped_pagination_switches_on_page_zero() {
+        use chorale_core::{set_grouped_pagination, GroupedPaginationMode};
+        let mut s = TableState::<String>::new(vec![], vec![]);
+        s.grouping = vec![ColumnId("name")];
+        assert_eq!(s.page, 0);
+        // set_grouped_pagination zeroes `page`, so on page 0 only the mode
+        // can tell the memo that the grouped view changed.
+        let virt = set_grouped_pagination(&s, GroupedPaginationMode::Virtualized);
+        assert!(view_key_of(&s) != view_key_of(&virt));
+        // The reverse switch, started from Virtualized.
+        let paged = set_grouped_pagination(&virt, GroupedPaginationMode::DataRowsOnly);
+        assert!(view_key_of(&virt) != view_key_of(&paged));
+        assert!(view_key_of(&s) == view_key_of(&paged));
     }
 
     #[test]

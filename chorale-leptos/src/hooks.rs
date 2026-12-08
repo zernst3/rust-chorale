@@ -214,6 +214,16 @@ impl<TRow: Clone + PartialEq + Send + Sync + 'static> UseTableHandle<TRow> {
         self.try_dispatch(|s| move_column(s, column_id, to_index))
     }
 
+    /// Set how pagination treats group-header rows (`DataRowsOnly` pages data
+    /// rows only; `Virtualized` windows the whole grouped view by scroll).
+    ///
+    /// Resets `page` to 0, `scroll_top` to 0 and clears the `row_heights`
+    /// cache (it is keyed by visible-row index, which the mode changes);
+    /// leaves `collapsed_groups` and the grouping columns as they were.
+    pub fn set_grouped_pagination(&self, mode: chorale_core::GroupedPaginationMode) {
+        self.dispatch(|s| chorale_core::set_grouped_pagination(s, mode));
+    }
+
     /// Switch between `PaginationMode::Pages` and `PaginationMode::InfiniteScroll`.
     pub fn set_pagination_mode(&self, mode: PaginationMode) {
         self.dispatch(|s| set_pagination_mode(s, mode));

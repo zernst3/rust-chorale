@@ -11,8 +11,8 @@ use crate::error::StateError;
 use crate::range::RangeSelection;
 use crate::state::TableState;
 use crate::types::{
-    ActiveCell, ColumnId, EditTarget, FilterValue, GroupKey, NavDirection, PaginationMode,
-    PriorEdit, RowId, SortAction, SortDirection, SortState,
+    ActiveCell, ColumnId, EditTarget, FilterValue, GroupKey, GroupedPaginationMode, NavDirection,
+    PaginationMode, PriorEdit, RowId, SortAction, SortDirection, SortState,
 };
 
 /// Cycle the sort state for `col` using `action` to determine replace vs append.
@@ -1000,6 +1000,29 @@ pub fn set_pagination_mode<TRow: Clone>(
     }
 }
 
+/// Set how pagination treats group-header rows: `DataRowsOnly` pages data
+/// rows only, `Virtualized` windows the whole grouped view by scroll.
+///
+/// Resets `page` and `scroll_top` to 0 and clears the `row_heights` cache,
+/// which is keyed by visible-row index and so goes stale when the mode
+/// changes which rows sit at which index. `collapsed_groups` and the grouping
+/// columns are left as they were.
+///
+/// Pure. Per CHORALE-CORE-2.
+#[must_use]
+pub fn set_grouped_pagination<TRow: Clone>(
+    state: &TableState<TRow>,
+    mode: GroupedPaginationMode,
+) -> TableState<TRow> {
+    TableState {
+        grouped_pagination: mode,
+        page: 0,
+        scroll_top: 0.0,
+        row_heights: HashMap::new(),
+        ..state.clone()
+    }
+}
+
 /// Increase the number of loaded rows by `page_size`, capped at the total
 /// filtered row count. Used by adapters to implement "load more on scroll".
 ///
@@ -1073,12 +1096,15 @@ pub fn expand_all_groups<TRow: Clone>(state: &TableState<TRow>) -> TableState<TR
 /// Collapse all top-level and nested groups.
 ///
 /// Computes all group keys by temporarily expanding the full grouped tree, then
-/// sets `collapsed_groups` to that key set.
+/// sets `collapsed_groups` to that key set. The key walk uses
+/// `GroupedPaginationMode::Virtualized` whatever the state's own mode is, so
+/// groups that sit past the current page in `DataRowsOnly` are collapsed too.
 #[must_use]
 pub fn collapse_all_groups<TRow: Clone>(state: &TableState<TRow>) -> TableState<TRow> {
     // Expand everything to discover all group keys.
     let fully_expanded = TableState {
         collapsed_groups: std::collections::HashSet::new(),
+        grouped_pagination: GroupedPaginationMode::Virtualized,
         ..state.clone()
     };
     let all_keys: std::collections::HashSet<GroupKey> =
@@ -3073,6 +3099,85 @@ mod tests {
         assert!(s2
             .collapsed_groups
             .contains(&GroupKey::from_values(&["Bob"])));
+    }
+
+    /// A grouped state with `groups` single-row groups, grouped by name.
+    fn make_many_groups_state(groups: usize) -> TableState<TestRow> {
+        let rows: Vec<(RowId, TestRow)> = (0..groups)
+            .map(|i| {
+                (
+                    RowId::new(),
+                    TestRow {
+                        name: format!("group-{i:03}"),
+                        score: 1.0,
+                    },
+                )
+            })
+            .collect();
+        let mut s = TableState {
+            rows: Arc::new(rows),
+            columns: make_columns(),
+            ..make_state()
+        };
+        s.page_size = 5;
+        set_grouping(&s, vec![col_name()])
+    }
+
+    #[test]
+    fn collapse_all_groups_reaches_groups_past_the_first_page_in_data_rows_only() {
+        let s = make_many_groups_state(30);
+        assert_eq!(s.grouped_pagination, GroupedPaginationMode::DataRowsOnly);
+        assert_eq!(s.page, 0);
+        let s2 = collapse_all_groups(&s);
+        assert_eq!(s2.collapsed_groups.len(), 30);
+        // The caller's mode and page are untouched.
+        assert_eq!(s2.grouped_pagination, GroupedPaginationMode::DataRowsOnly);
+        assert_eq!(s2.page, 0);
+    }
+
+    #[test]
+    fn collapse_all_groups_reaches_every_group_from_a_later_page() {
+        let mut s = make_many_groups_state(30);
+        s.page = 2;
+        let s2 = collapse_all_groups(&s);
+        assert_eq!(s2.collapsed_groups.len(), 30);
+        assert_eq!(s2.page, 2);
+    }
+
+    #[test]
+    fn expand_all_groups_clears_groups_past_the_first_page_in_data_rows_only() {
+        let s = collapse_all_groups(&make_many_groups_state(30));
+        let s2 = expand_all_groups(&s);
+        assert!(s2.collapsed_groups.is_empty());
+    }
+
+    // ---- set_grouped_pagination -------------------------------------------
+
+    #[test]
+    fn set_grouped_pagination_sets_mode_and_resets_page_and_scroll() {
+        let mut s = make_many_groups_state(3);
+        s.page = 3;
+        s.scroll_top = 480.0;
+        // Visible-index keyed cache: the mode changes which rows sit at which index.
+        s.row_heights.insert(2, 31.0);
+        let next = set_grouped_pagination(&s, GroupedPaginationMode::Virtualized);
+        assert_eq!(next.grouped_pagination, GroupedPaginationMode::Virtualized);
+        assert_eq!(next.page, 0);
+        assert!(next.scroll_top.abs() < f64::EPSILON);
+        assert!(next.row_heights.is_empty());
+    }
+
+    #[test]
+    fn set_grouped_pagination_keeps_collapsed_groups_and_grouping() {
+        let s = toggle_group(
+            &make_many_groups_state(3),
+            &GroupKey::from_values(&["group-001"]),
+        );
+        let next = set_grouped_pagination(&s, GroupedPaginationMode::Virtualized);
+        assert_eq!(next.grouping, s.grouping);
+        assert_eq!(next.collapsed_groups, s.collapsed_groups);
+        let back = set_grouped_pagination(&next, GroupedPaginationMode::DataRowsOnly);
+        assert_eq!(back.grouped_pagination, GroupedPaginationMode::DataRowsOnly);
     }
 
     #[test]
