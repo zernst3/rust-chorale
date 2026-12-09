@@ -3,7 +3,7 @@ resolver = "2"
 members = ["chorale-core", "chorale-dioxus", "chorale-derive", "chorale-leptos", "examples/*"]
 
 [workspace.package]
-version = "0.2.3"
+version = "0.3.0"
 edition = "2021"
 authors = ["Cantus Works (Zachary Ernst) <zachary.ernst@cantusworks.com>"]
 license = "MIT OR Apache-2.0"

@@ -19,5 +19,14 @@ default = []
 xlsx = ["chorale-core/xlsx"]
 
 [dependencies]
-chorale-core = { path = "../chorale-core", version = "0.2.2" }
+chorale-core = { path = "../chorale-core", version = "0.3.0" }
 dioxus = { version = "0.7", default-features = false, features = ["macro", "html", "hooks", "signals", "document"] }
+
+[dev-dependencies]
+dioxus-ssr = "0.7"
+# tests/group_header_keyboard.rs sends real keydown events through the
+# VirtualDom. `SerializedKeyboardData` and `SerializedHtmlEventConverter` sit
+# behind dioxus-html's `serialize` feature; serde_json builds the fake
+# document's eval replies.
+dioxus-html = { version = "0.7", features = ["serialize"] }
+serde_json = "1"

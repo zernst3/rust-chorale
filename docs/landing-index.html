@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>chorale — headless Rust table components</title>
+  <title>chorale: headless Rust table components</title>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -109,19 +109,21 @@
       </a>
     </div>
     <p class="release-note">
-      <strong>v0.2.3 is released and live on crates.io.</strong> Adds a
-      per-value set filter for list-valued cells, a per-group "select all", a
-      conditional row-styling hook, an expand-all / collapse-all groups toggle,
-      and a fuller badge palette, and fixes nested-group collapse. Builds on the
-      0.2 feature set: two adapters (Dioxus and Leptos), full keyboard
-      navigation, master/detail sub-tables, a row-set mutation API for live
+      <strong>v0.3.0 is released and live on crates.io.</strong> Adds custom
+      group header content in the Dioxus adapter, makes group header rows
+      keyboard stops that keep the cursor on screen and fixes grouped
+      pagination and the active group header color. Grouped Dioxus tables now
+      count group header rows in the copy, paste and Tab callbacks, so moving
+      up from 0.2 is a choice: see the CHANGELOG. Builds on the 0.2 feature
+      set: two adapters (Dioxus and Leptos), full keyboard navigation,
+      master/detail sub-tables, a row-set mutation API for live
       data, the <code>chorale-derive</code> macro, light/dark theming,
       multi-column sort, infinite scroll, in-cell editing, column reorder,
-      frozen columns, and more. Found a bug? File it at the GitHub repo below.
+      frozen columns and more. Found a bug? File it at the GitHub repo below.
     </p>
   </main>
   <footer>
-    <p>chorale v0.2.3 ·
+    <p>chorale v0.3.0 ·
       <a href="https://github.com/zernst3/rust-chorale" target="_blank" rel="noopener">
         github.com/zernst3/rust-chorale
       </a>

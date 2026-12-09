@@ -17,11 +17,20 @@ planned for future releases. Inspired by
 
 ## Status
 
-The current release is **v0.2.3**: `chorale-core`, `chorale-dioxus`, and
-`chorale-leptos` are published at v0.2.3 (and `chorale-derive` at v0.2.0 — its
-macro is unchanged since 0.2.0) on crates.io. v0.2.3 is a dogfooding pass:
-it fixes nested-grouping expand/collapse dropping the parent header (#36, a
-shared `chorale-core` bug affecting both adapters) and adds an **expand-all /
+The current release is **v0.3.0**: `chorale-core`, `chorale-dioxus` and
+`chorale-leptos` are published at v0.3.0 (and `chorale-derive` at v0.2.0, whose
+macro is unchanged since 0.2.0) on crates.io. v0.3.0 adds **custom group header
+content** (`group_header_renderer`, Dioxus) and `set_grouped_pagination` on both
+handles. In Dioxus grouped tables the **group header rows are keyboard stops**
+(ARIA treegrid) and the active row stays on screen after every keyboard
+move (#51). It fixes `collapse_all_groups` past the first page, the redraw
+after a grouped pagination switch on page 0 and a group header drawn white
+after a mode switch (issue 63). It is 0.3.0 because grouped Dioxus tables
+change behavior (the row indexes in the copy, paste and Tab callbacks count
+group header rows); see "What a host app must do" in `CHANGELOG.md` before
+upgrading from 0.2. v0.2.3 was a dogfooding pass:
+it fixed nested-grouping expand/collapse dropping the parent header (#36, a
+shared `chorale-core` bug affecting both adapters) and added an **expand-all /
 collapse-all group toggle**, a **per-row conditional styling hook** (`row_class`,
 #32), a **set-filter for list-valued cells** (`MultiSelectContains`, #35),
 **per-group "select all"** with a tri-state header checkbox (#31), and three
@@ -208,7 +217,7 @@ let cols = Product::chorale_columns_with_rows(&rows);
 // - status column: MultiSelect with options ["In Stock", "Out of Stock"] (hard-coded, always)
 ```
 
-## What you get in v0.2.x
+## What you get in v0.3.0
 
 ### ⚠ Breaking change from v0.1.0
 
@@ -228,10 +237,10 @@ See [CHANGELOG.md](CHANGELOG.md) for the full migration note.
 
 ### Features by version
 
-Every v0.1.0 feature still works in v0.2.x — these are additive. New
+Every v0.1.0 feature still works in v0.3.0: these are additive. New
 items land via opt-in props or transitions; nothing was removed.
 
-| Feature | v0.1.0 | v0.2.x |
+| Feature | v0.1.0 | v0.3.0 |
 |---|:-:|:-:|
 | **Sort** — single column | ✅ | ✅ |
 | **Sort** — multi-column (Shift+click) with priority badges | — | ✅ |
@@ -255,6 +264,8 @@ items land via opt-in props or transitions; nothing was removed.
 | **Custom cell renderers** + `RenderKind::Badge` | ✅ | ✅ |
 | **Row-aware cell renderers** (full row + value) | — | ✅ |
 | **Row click callback** (`on_row_click`) | — | ✅ |
+| **Custom group-header content** (`group_header_renderer`, Dioxus) | no | ✅ |
+| **Grouped pagination mode** through the handle (`set_grouped_pagination`) | no | ✅ |
 | **CSV export** (RFC 4180) | ✅ | ✅ |
 | **XLSX export** via `ExportXlsxButton` (feature = `"xlsx"`) | — | ✅ |
 | **User-overridable `Labels`** (i18n) | — | ✅ |
@@ -297,6 +308,36 @@ items land via opt-in props or transitions; nothing was removed.
 - **Row click.** `on_row_click: Option<Callback<RowId>>` for whole-row
   navigation (detail pages, modals). Plain clicks only; modifier clicks
   stay range-selection. Default `None`.
+- **Group header content (Dioxus).** `group_header_renderer:
+  Option<Callback<GroupHeaderContext, Element>>` replaces the label, row
+  count and aggregates of every group header with your own element, such as a
+  select or a button. Chorale keeps the `<tr>`, the selection checkbox, the
+  indentation and a chevron `<button>` (`aria-expanded`, named "Toggle group
+  {label}"). With a renderer set the row click does not toggle the group, so
+  call `handle.toggle_group(ctx.key.clone())` from your own control. Build the
+  callback with `use_callback` and read signals inside it. Do not call hooks
+  in it (put stateful UI in a `#[component]` it returns). In `Virtualized`
+  mode a header is pinned to `row_height`; switching back to `Paged` releases
+  it. A header paints `--chorale-group-header-bg` in both modes, including
+  after a switch and under the keyboard cursor. Default `None` renders the
+  built-in header.
+
+  ```rust
+  let header = use_callback(move |ctx: GroupHeaderContext| {
+      rsx! { strong { "{ctx.label}" } " ({ctx.row_count})" }
+  });
+  rsx! { Table::<Row> { handle: table, group_header_renderer: header } }
+  ```
+- **Grouped pagination through the handle.** `handle.set_grouped_pagination(mode)`
+  switches `GroupedPaginationMode` between `DataRowsOnly` (default, pages data
+  rows) and `Virtualized` (scrolls the whole grouped tree) without writing the
+  state signal. It resets `page` and `scroll_top` to 0 and keeps the
+  collapsed groups and the grouping columns. The core transition is
+  `set_grouped_pagination(&state, mode)`.
+
+  ```rust
+  table.set_grouped_pagination(GroupedPaginationMode::Virtualized);
+  ```
 - **Column visibility toolbar.** Toggle any column on or off at runtime.
 - **Column resize.** Drag the right edge of any header. Widths persist in
   `TableState::column_widths`.
@@ -341,7 +382,8 @@ items land via opt-in props or transitions; nothing was removed.
   keys, `Shift`/`Ctrl`/`Cmd`+arrow, `Home`/`End`, `Page Up`/`Down`,
   `Enter`/`F2` to edit, and `Ctrl`/`Cmd`+`C`/`V`. The expand chevron is a
   navigable column: arrow onto it, `Enter` to expand/collapse, `Tab` to descend
-  into the open sub-table, `Esc` to return. See the
+  into the open sub-table, `Esc` to return. In a grouped Dioxus table the group
+  header rows are arrow-key stops (ARIA treegrid). See the
   [Keyboard navigation](#keyboard-navigation) section.
 
 ### `chorale-derive`
@@ -356,8 +398,9 @@ section for the complete attribute reference.
 
 ## Keyboard navigation
 
-Both adapters are fully keyboard navigable with identical bindings. Arrow keys
-move the active cell, `Shift`+arrow extends a range, `Ctrl`/`Cmd`+arrow jumps to
+Both adapters are fully keyboard navigable with the same bindings for
+ungrouped tables; grouped tables and scroll-follow differ (Dioxus only, see
+below). Arrow keys move the active cell, `Shift`+arrow extends a range, `Ctrl`/`Cmd`+arrow jumps to
 the data edge, `Enter`/`F2` edits, and `Ctrl`/`Cmd`+`C`/`V` copy/paste.
 
 For **master/detail** tables, the expand/collapse chevron is a real navigable
@@ -365,6 +408,23 @@ column: move `←` Left onto the chevron, press `Enter` to expand or collapse th
 row, and press `Tab` (while the chevron is highlighted) to descend into the
 sub-table. `Esc` returns to the parent. Tabbing from a data cell does **not**
 enter the sub-table — the chevron is the single, predictable doorway.
+
+In a **grouped** table (Dioxus adapter) each group header row is an arrow-key
+stop, as in the ARIA treegrid pattern: the header under the cursor shows the
+active-cell outline, `←` collapses the group, `→` expands it, `Enter` and
+`Space` toggle it and `Tab` moves focus into the header's own controls. The
+grouped `<table>` is an ARIA treegrid (`aria-level`, `aria-expanded`,
+`aria-rowcount`, `aria-rowindex`), and focus stays on the grid container,
+which names the active row or cell through `aria-activedescendant`. In Dioxus
+tables, grouped or not, the active row is scrolled fully into view after every
+keyboard move, which can scroll the page; mouse scrolling is never pulled
+back. Where `Tab` cannot move the cursor, the browser moves focus to the next
+focusable element, which can be another control in the table. `Space`, `Enter`
+and `Tab` on the table's own controls (filters, checkboxes, pagination) keep
+their native meaning.
+The Leptos adapter keeps the 0.2.3 keyboard behavior: in a grouped
+table its cursor can still land on a header row with no outline drawn, and the
+group rows have no treegrid attributes.
 
 See [docs/keyboard-navigation.md](docs/keyboard-navigation.md) for the complete
 key reference.
@@ -394,7 +454,7 @@ Framework-agnostic state plus pure functions over it. Zero UI dependencies
 | `column` | `ColumnDef<TRow>`, `RenderKind`, `FilterKind`, `BadgeVariantMap`, `EditorKind`, `FrozenSide`, `AggregatorKind` |
 | `types` | `CellValue`, `FilterValue`, `SortState`, `RowId`, `ColumnId`, `Alignment`, `CurrencyCode`, `GroupKey`, `PaginationMode`, `GroupedRow`, `RangeSelection` |
 | `range` / `clipboard` | `RangeSelection`, `fill_handle_targets`, `to_clipboard_tsv`, `paste_tsv_into_range`, `ClipboardError` |
-| `transitions` | `toggle_sort`, `set_filter`, `set_page`, `set_page_size`, `set_scroll`, `set_selection`, `toggle_select_all`, `set_column_visibility`, `set_column_width`, `update_row`, `move_column`, `set_grouping`, `toggle_group`, `expand_all_groups`, `collapse_all_groups`, `set_pagination_mode`, `load_more_rows`, `start_edit`, `commit_edit`, `cancel_edit`, `toggle_row_expansion`, `collapse_all_rows`, `set_rows`, `insert_row`, `append_rows`, `remove_row`, `remove_rows`, `start_range_selection`, `clear_range_selection`, `paste_tsv_into_range`, `ensure_active_cell`, `toggle_active_row_expansion`, `set_detail_column_enabled` |
+| `transitions` | `toggle_sort`, `set_filter`, `set_page`, `set_page_size`, `set_scroll`, `set_selection`, `toggle_select_all`, `set_column_visibility`, `set_column_width`, `update_row`, `move_column`, `set_grouping`, `toggle_group`, `expand_all_groups`, `collapse_all_groups`, `set_pagination_mode`, `set_grouped_pagination`, `load_more_rows`, `start_edit`, `commit_edit`, `cancel_edit`, `toggle_row_expansion`, `collapse_all_rows`, `set_rows`, `insert_row`, `append_rows`, `remove_row`, `remove_rows`, `start_range_selection`, `clear_range_selection`, `paste_tsv_into_range`, `ensure_active_cell`, `toggle_active_row_expansion`, `set_detail_column_enabled` |
 | `views` | `visible_view`, `visible_grouped_view`, `visible_rows`, `visible_row_ids`, `visible_window`, `filtered_sorted_rows`, `to_csv`, `frozen_left_columns`, `frozen_right_columns`, `scrollable_columns`, `visible_window_variable`, `to_clipboard_tsv`, `fill_handle_targets` |
 | `labels` | `Labels` |
 | `error` | `StateError` |
@@ -416,7 +476,7 @@ Table {
     csv_export: true,
     resize_enabled: true,
     column_reorder_enabled: true,
-    // … labels, cell_renderers, row_cell_renderers, on_row_click, validate_edit, on_commit_edit, selection_toolbar
+    // … labels, cell_renderers, row_cell_renderers, on_row_click, group_header_renderer, validate_edit, on_commit_edit, selection_toolbar
 }
 ```
 
@@ -499,6 +559,7 @@ Install once: `cargo install dioxus-cli`. Run: `dx serve --package <name>`
 | `with-column-resize` | Drag-to-resize column borders. |
 | `virtualized-10k-rows` | 10 010-row dataset through fixed-row-height virtualization. |
 | `virtualized-1m-rows` | 1 000 000-row stress test isolating scroll performance. |
+| `group-header-hook` | The `group_header_renderer` hook: 300 groups, host header content, focus and scroll restore checks. |
 | `qa-harness` | All v0.2.0 features behind runtime toggles; the exhaustive smoke test. |
 
 ### Leptos examples
