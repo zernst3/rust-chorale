@@ -27,6 +27,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
 
       - name: Cargo cache
         uses: Swatinem/rust-cache@v2
@@ -36,6 +37,11 @@ jobs:
 
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+      # The Leptos adapter's DOM code is cfg(target_arch = "wasm32") and the
+      # host clippy run above never compiles it.
+      - name: cargo clippy (chorale-leptos, wasm32)
+        run: cargo clippy -p chorale-leptos --target wasm32-unknown-unknown --all-targets -- -D warnings
 
       - name: cargo test
         run: cargo test --workspace

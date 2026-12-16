@@ -19,7 +19,7 @@
 
 mod common;
 
-use chorale_core::{visible_grouped_view, visible_view, RenderRow};
+use chorale_core::{visible_view, RenderRow};
 use common::*;
 
 /// Height of the sticky `<thead>` that sits above the first body row.
