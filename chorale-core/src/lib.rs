@@ -393,8 +393,8 @@ pub use transitions::batch_record_row_heights;
 /// row at the top edge of the viewport stays where the user sees it.
 ///
 /// A pure function of the measured geometry and the cached heights. Both
-/// adapters call it from their row measurement loop. See the module docs of
-/// the implementation for the rule.
+/// adapters call it from their row measurement loop. The rule is on the
+/// function.
 pub use anchor::anchored_scroll_top;
 
 /// One measured row (height and top edge in scroll content coordinates), the

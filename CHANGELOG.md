@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.3.1] - 2026-12-15
 
-Fixes the table moving its own scroll offset after the user scrolls, in virtualized tables with variable row heights (#83). Both adapters now require `chorale-core` 0.3.1. No signature changed; `chorale-core` gains one function and one type.
+Fixes the table moving its own scroll offset after the user scrolls, in virtualized tables with variable row heights (#83). Both adapters now require `chorale-core` 0.3.1. No signature changed; `chorale-core` gains one function and two types.
 
 ### Fixed
 
@@ -20,11 +20,12 @@ Fixes the table moving its own scroll offset after the user scrolls, in virtuali
 
 ### Added
 
-- **New public API in `chorale-core`: `anchored_scroll_top`, `AnchorInput` and `MeasuredRow`.** A pure function (no DOM, no clock) that takes one `AnchorInput` (scroller offset, cached heights, measured rows, the estimate, and optionally the sticky header height and the previous window) and returns the new offset. `AnchorInput` and `MeasuredRow` are `#[non_exhaustive]` and built with `AnchorInput::new(..).with_top_inset(..).with_previous_window(..)` and `MeasuredRow::new(height, top)`, so inputs can be added in a 0.3.x release without breaking callers. Both adapters call it. The rustdoc has a doctest example. Unit tests cover the 40 versus 62 px case, rows shorter than the estimate, a jump and a growing detail panel.
+- **New public API in `chorale-core`: `anchored_scroll_top`, `AnchorInput` and `MeasuredRow`.** A pure function (no DOM, no clock) that takes one `AnchorInput` (scroller offset, cached heights, measured rows and the estimate, plus optionally the sticky header height and the previous window) and returns the new offset. `AnchorInput` and `MeasuredRow` are `#[non_exhaustive]` and built with `AnchorInput::new(..).with_top_inset(..).with_previous_window(..)` and `MeasuredRow::new(height, top)`, so inputs can be added in a 0.3.x release without breaking callers. Both adapters call it. The rustdoc has a doctest example. Unit tests cover the 40 versus 62 px case, rows shorter than the estimate, a jump and a growing detail panel.
 
 ### Known limits (not changed here)
 
 - **Rows that enter above the window before they are measured still move the content once, and the scroller follows.** After a jump into rows never measured, or while scrolling up through them, the rows that enter above the viewport change the content height by (real height minus estimate) each. The correction is written after the next measurement. In Dioxus that is a frame or two. In Leptos the measurement is debounced by 60 ms, so after scrolling up through unmeasured rows and stopping, the view can still move by itself by up to the buffer rows times (real minus estimate), about 66 px in the 40 versus 62 px case. That is no worse than before this release, but it is not gone in Leptos. Measuring rows before they are drawn would remove it and is not part of this fix.
+- In Leptos, group header rows carry no index and are not measured. In a grouped Leptos table whose header rows are not exactly `row_height` tall, the content still steps by that difference each time a header crosses the top of the window. Dioxus measures them.
 - `row_heights` is keyed by view index and is not re-keyed when a detail panel opens above the drawn rows, so the rows below it keep the heights of their old indexes until they are measured again. The scroller no longer moves because of that, but spacer heights (and so the scrollbar length) can be slightly off until those rows are drawn.
 
 ## [0.3.0] - 2026-12-08

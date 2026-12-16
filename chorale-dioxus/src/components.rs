@@ -4894,9 +4894,11 @@ fn group_header_tr<TRow: Clone + PartialEq + 'static>(
             // outline is a stylesheet rule keyed on `data-chorale-active-row`:
             // Dioxus 0.7 drops some inline-style changes on a <tr> (see data_tr).
             // The row index is `data-chorale-group-index`, not
-            // `data-chorale-index`: the VIRT-2 height loop measures every
-            // `tr[data-chorale-index]` and would shift scrollTop for a header
-            // shorter than row_height.
+            // `data-chorale-index`, so a header is told apart from a data row.
+            // The VIRT-2 height loop measures both attributes (the grouped
+            // window and spacers use the measured heights, #82), and the
+            // anchoring rule moves the scroller only for a measured height
+            // change above the anchor row.
             "aria-level": "{aria_level}",
             "aria-expanded": "{expanded}",
             "data-chorale-group-index": "{row_index}",

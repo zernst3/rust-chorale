@@ -5,26 +5,7 @@
 //! scroller must be afterwards so the row at the top edge of the viewport
 //! stays where the user sees it.
 //!
-//! # The rule
-//!
-//! A drawn row sits in the DOM at its real height, so the browser's own
-//! `scrollTop` already accounts for it. Recording that height changes nothing
-//! the user sees. Only a drawn row above the viewport whose real height
-//! differs from the height the user last saw it at moves the content:
-//!
-//! - a row whose height changed since the previous measurement (a detail
-//!   panel that grew), compared with its cached height, and
-//! - a row that entered the drawn window above the previous window since the
-//!   previous measurement. It replaced spacer space worth the estimate with
-//!   its real height.
-//!
-//! The first row whose top edge is at or below the visible top of the
-//! viewport (under a sticky header, if any) is the anchor. The scroller moves
-//! by the sum of those differences over the rows above the anchor, which
-//! leaves the anchor's offset from the viewport top unchanged. A first
-//! measurement, or one after a jump to rows the previous window did not
-//! touch, has no earlier view to keep: its drawn rows are just what the user
-//! landed on, so the scroller stays where it is.
+//! The rule is documented on [`anchored_scroll_top`].
 
 use std::collections::HashMap;
 
@@ -95,17 +76,17 @@ impl MeasuredRow {
 #[non_exhaustive]
 pub struct AnchorInput<'a> {
     /// The scroller's offset when the rows were measured.
-    pub scroll_top: f64,
+    pub(crate) scroll_top: f64,
     /// `TableState::row_heights` before the measurement is recorded.
-    pub cached: &'a HashMap<usize, f64>,
+    pub(crate) cached: &'a HashMap<usize, f64>,
     /// Every row drawn, by view index, as the DOM shows it now.
-    pub measured: &'a HashMap<usize, MeasuredRow>,
+    pub(crate) measured: &'a HashMap<usize, MeasuredRow>,
     /// The estimate (`TableState::row_height`).
-    pub default_row_height: f64,
+    pub(crate) default_row_height: f64,
     /// Height of a sticky header covering the top of the viewport.
-    pub top_inset: f64,
+    pub(crate) top_inset: f64,
     /// First and last view index drawn at the previous measurement.
-    pub previous_window: Option<(usize, usize)>,
+    pub(crate) previous_window: Option<(usize, usize)>,
 }
 
 impl<'a> AnchorInput<'a> {
@@ -145,6 +126,31 @@ impl<'a> AnchorInput<'a> {
 /// The `scrollTop` that keeps the row at the top edge of the viewport where
 /// it is, after the measured rows are recorded. See [`AnchorInput`] for the
 /// inputs and an example.
+///
+/// # The rule
+///
+/// A drawn row sits in the DOM at its real height, so the browser's own
+/// `scrollTop` already accounts for it. Recording that height changes nothing
+/// the user sees. Only a drawn row above the viewport whose real height
+/// differs from the height the user last saw it at moves the content:
+///
+/// - a row whose height changed since the previous measurement (a detail
+///   panel that grew), compared with its cached height, and
+/// - a row that entered the drawn window above the previous window since the
+///   previous measurement. It replaced spacer space worth the estimate (or its
+///   cached height) with its real height.
+///
+/// The first row whose top edge is at or below the visible top of the
+/// viewport (under a sticky header, if any) is the anchor. The scroller moves
+/// by the sum of those differences over the rows above the anchor, which
+/// leaves the anchor's offset from the viewport top unchanged. Rows that came
+/// into the drawn rows below the previous window push nothing the user had
+/// seen and do not count.
+///
+/// A first measurement, a measurement with an empty cache, or one after a jump
+/// to rows the previous window did not touch has no earlier view to keep: its
+/// drawn rows are just what the user landed on, and the cached heights of rows
+/// the user never saw may be stale. The scroller stays where it is.
 ///
 /// Returns `scroll_top` unchanged when nothing needs correcting. The result
 /// is never negative. The pure function reads no clock and touches no DOM.
