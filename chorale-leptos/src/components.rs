@@ -3594,25 +3594,16 @@ where
                                 // all would put every row in the DOM and freeze
                                 // the page on large datasets. Window it exactly
                                 // like the non-grouped virtualized path below:
-                                // grouped rows are uniform row_height, so the
-                                // same fixed-height visible_window math applies,
-                                // and top/bottom spacer rows
-                                // (start_index * row_height and
-                                // (total - end_index - 1) * row_height) keep the
-                                // scrollbar geometry of the full list.
-                                //
-                                // VIRT-2 note: this path deliberately stays on
-                                // the uniform window even when
-                                // variable_row_height is on. Detail panels
-                                // (the variable-height case) cannot appear
-                                // here — core's GroupedRow has no DetailPanel
-                                // variant, so grouping + master/detail cannot
-                                // combine today. If core ever adds grouped
-                                // detail panels, switch this to
-                                // visible_window_variable like the non-grouped
-                                // path above.
+                                // the same prefix sum over measured heights
+                                // (visible_window_variable, `row_height` for rows
+                                // not measured yet) sizes the window and both
+                                // spacer rows, so wrapped rows do not make the
+                                // content run faster than the scroll (#82).
+                                // Without variable_row_height nothing is
+                                // measured and the window is the uniform one.
                                 let total = grouped_rows.len();
-                                let gwin = visible_window(
+                                let gwin = visible_window_variable(
+                                    &s.row_heights,
                                     s.scroll_top,
                                     s.viewport_height,
                                     row_height,

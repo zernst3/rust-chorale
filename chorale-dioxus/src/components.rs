@@ -1970,7 +1970,6 @@ dioxus.send(parts.join('\n'));"
                             // at once and freeze the browser under the DOM weight.
                             // DataRowsOnly mode is already paginated, so no slicing.
                             {
-                                let grouped_len = grouped_view_read.len();
                                 let (start_idx, end_idx) = (grouped_start, grouped_end);
                                 let top_pad_px = grouped_top_pad.max(0.0);
                                 let bottom_pad_px = grouped_bottom_pad.max(0.0);
