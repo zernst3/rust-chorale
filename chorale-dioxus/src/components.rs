@@ -974,9 +974,9 @@ const sc=document.getElementById('{cid}');
 const base=sc?sc.getBoundingClientRect().top-sc.scrollTop:0;
 const th=sc?sc.querySelector('thead th'):null;
 const cover=(th&&getComputedStyle(th).position==='sticky')?th.closest('thead').getBoundingClientRect().height:0;
-const rs=document.querySelectorAll('#{cid} > table > tbody > tr[data-chorale-index]');
+const rs=document.querySelectorAll('#{cid} > table > tbody > tr[data-chorale-index], #{cid} > table > tbody > tr[data-chorale-group-index]');
 const parts=['cover:'+cover];
-rs.forEach(r=>{{const b=r.getBoundingClientRect();parts.push(r.getAttribute('data-chorale-index')+':'+b.height+':'+(b.top-base));}});
+rs.forEach(r=>{{const b=r.getBoundingClientRect();parts.push((r.getAttribute('data-chorale-index')||r.getAttribute('data-chorale-group-index'))+':'+b.height+':'+(b.top-base));}});
 dioxus.send(parts.join('\n'));"
                 ));
                 if let Ok(data) = js.recv::<String>().await {
@@ -1245,16 +1245,31 @@ dioxus.send(parts.join('\n'));"
     // Rows of the grouped view the body renders: a scroll-driven window in
     // Virtualized grouped mode (with buffer rows), every row otherwise.
     let grouped_len = grouped_view_read.len();
-    let (grouped_start, grouped_end) = if is_virtualized_grouped && grouped_len > 0 {
-        let buf = state.buffer_rows;
-        let raw_start = (state.scroll_top / state.row_height).floor() as usize;
-        let visible = (state.viewport_height / state.row_height).ceil() as usize;
-        let start = raw_start.saturating_sub(buf);
-        let end = (raw_start + visible + buf).min(grouped_len);
-        (start.min(end), end)
-    } else {
-        (0, grouped_len)
-    };
+    // The window and both spacers come from the same prefix sum over the
+    // measured row heights as the flat table (`visible_window_variable`), with
+    // `row_height` for rows not measured yet. A window sized by the estimate
+    // alone drifts from the real content height when rows wrap, so the
+    // content would run faster than the wheel and step at each row.
+    let (grouped_start, grouped_end, grouped_top_pad, grouped_bottom_pad) =
+        if is_virtualized_grouped && grouped_len > 0 {
+            let win = visible_window_variable(
+                &state.row_heights,
+                state.scroll_top,
+                state.viewport_height,
+                state.row_height,
+                grouped_len,
+                state.buffer_rows,
+            );
+            let end = (win.end_index + 1).min(grouped_len);
+            (
+                win.start_index.min(end),
+                end,
+                win.top_pad_px,
+                win.bottom_pad_px,
+            )
+        } else {
+            (0, grouped_len, 0.0, 0.0)
+        };
     // Rows in the <thead>: the header row, plus the filter row when shown.
     let thead_rows = 1 + usize::from(filter_enabled);
     // aria-activedescendant target: the active header row, or the active data
@@ -1957,12 +1972,8 @@ dioxus.send(parts.join('\n'));"
                             {
                                 let grouped_len = grouped_view_read.len();
                                 let (start_idx, end_idx) = (grouped_start, grouped_end);
-                                let top_pad_px =
-                                    (start_idx as f64 * state.row_height).max(0.0);
-                                let bottom_pad_px =
-                                    ((grouped_len.saturating_sub(end_idx)) as f64
-                                        * state.row_height)
-                                        .max(0.0);
+                                let top_pad_px = grouped_top_pad.max(0.0);
+                                let bottom_pad_px = grouped_bottom_pad.max(0.0);
                                 rsx! {
                                     if top_pad_px > 0.0 {
                                         tr {
@@ -2513,7 +2524,7 @@ fn ensure_active_row_visible<TRow: Clone + PartialEq + 'static>(
         return;
     }
     // Snapshot the estimate inputs synchronously. A grouped body is sliced
-    // with the fixed row height whatever `variable_row_height` says.
+    // with the measured heights, like a variable-height flat table.
     let (row_idx, scroll_top, viewport_height, row_height, row_heights, variable) = {
         let sig = handle.signal();
         let s = sig.peek();
@@ -2526,7 +2537,7 @@ fn ensure_active_row_visible<TRow: Clone + PartialEq + 'static>(
             s.viewport_height,
             s.row_height,
             s.row_heights.clone(),
-            variable_row_height && s.grouping.is_empty(),
+            variable_row_height || !s.grouping.is_empty(),
         )
     };
     let cid = scroll_container_id.to_owned();
