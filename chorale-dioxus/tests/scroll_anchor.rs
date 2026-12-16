@@ -118,17 +118,17 @@ impl Layout {
             };
             let s = handle.signal().peek().clone();
             let with_tops = js.contains("chorale:measure-table");
-            let lines: Vec<String> = me
-                .drawn(&s)
-                .iter()
-                .map(|r| {
-                    if with_tops {
-                        format!("{}:{}:{}", r.index, r.height, r.top)
-                    } else {
-                        format!("{}:{}", r.index, r.height)
-                    }
-                })
-                .collect();
+            let mut lines: Vec<String> = vec![];
+            if with_tops {
+                lines.push(format!("cover:{THEAD}"));
+            }
+            lines.extend(me.drawn(&s).iter().map(|r| {
+                if with_tops {
+                    format!("{}:{}:{}", r.index, r.height, r.top)
+                } else {
+                    format!("{}:{}", r.index, r.height)
+                }
+            }));
             serde_json::Value::String(lines.join("\n"))
         })
     }
@@ -167,12 +167,25 @@ fn jump(h: &mut Harness, layout: &Layout, to: f64) -> (usize, f64) {
     seen
 }
 
-fn assert_kept(h: &Harness, layout: &Layout, start_top: f64, start: (usize, f64), what: &str) {
+/// The row at the top edge keeps its place. With `strict` the scroller also
+/// keeps its offset. That holds whenever every row drawn above the viewport
+/// has a known height. When rows enter the drawn window above the viewport
+/// that were never measured (a jump past the rows measured so far), their real
+/// height replaces estimate spacer and the content moves; the scroller then
+/// has to move with it to keep the row where it was, so only the row is held.
+fn assert_kept(
+    h: &Harness,
+    layout: &Layout,
+    start_top: f64,
+    start: (usize, f64),
+    strict: bool,
+    what: &str,
+) {
     let s = h.state();
     let top = *layout.scroll_top.borrow();
     let end = layout.first_visible(&s, top);
     assert!(
-        (top - start_top).abs() <= 1.0,
+        !strict || (top - start_top).abs() <= 1.0,
         "{what}: the table moved the scroller by itself from {start_top} to {top}"
     );
     assert!(
@@ -207,7 +220,10 @@ fn kept_after_jump(cfg: &Cfg, real: &RealHeight, targets: &[f64], what: &str) {
             h.settle();
             h.settle();
             let what = format!("{what}, jump to {to}, measured before the jump: {measured_first}");
-            assert_kept(&h, &layout, *to, start, &what);
+            // Rows 0 to 15 are measured at mount, so a jump inside them has no
+            // unmeasured row above the viewport.
+            let strict = measured_first && *to < 500.0;
+            assert_kept(&h, &layout, *to, start, strict, &what);
         }
     }
 }
@@ -264,70 +280,79 @@ fn a_grouped_virtualized_table_keeps_its_place_after_measurement() {
 /// after it was measured, and the row at the top edge must not move.
 #[test]
 fn a_detail_panel_growing_above_the_viewport_does_not_move_the_visible_row() {
-    let panel_index: Rc<RefCell<Option<usize>>> = Rc::new(RefCell::new(None));
-    let panel_height = Rc::new(RefCell::new(120.0_f64));
-    let real: RealHeight = {
-        let panel_index = panel_index.clone();
-        let panel_height = panel_height.clone();
-        Rc::new(move |i| {
-            if *panel_index.borrow() == Some(i) {
-                *panel_height.borrow()
-            } else {
-                62.0
-            }
-        })
-    };
-    let cfg = Cfg {
-        ungrouped: true,
-        detail: true,
-        page_size: Some(200),
-        ..Cfg::default()
-    };
-    let (mut h, layout) = mount(cfg, real, true);
-    // Scroll somewhere mid list, then open the row two rows above the top edge,
-    // so its panel sits just above the viewport inside the drawn rows.
-    let to = 1200.0;
-    jump(&mut h, &layout, to);
-    h.settle();
-    let (first, _) = layout.first_visible(&h.state(), to);
-    let opened = first - 2;
-    let id = match &visible_view(&h.state())[opened] {
-        RenderRow::Data { id, .. } => *id,
-        RenderRow::DetailPanel { .. } => panic!("row {opened} is a panel"),
-    };
-    *panel_index.borrow_mut() = Some(opened + 1);
-    let handle = h.handle();
-    h.dom.in_runtime(|| handle.toggle_row_expansion(id));
-    h.settle();
-    h.settle();
-    // What the user sees now is the reference.
-    let top_before = *layout.scroll_top.borrow();
-    let before = layout.first_visible(&h.state(), top_before);
-    // The panel's content loads and it grows by 200 px. Nothing re-measures
-    // until the table measures again; opening a row far below does that.
-    *panel_height.borrow_mut() = 320.0;
-    let far = visible_view(&h.state())
-        .iter()
-        .rposition(|r| matches!(r, RenderRow::Data { .. }))
-        .expect("a last data row");
-    let far_id = match &visible_view(&h.state())[far] {
-        RenderRow::Data { id, .. } => *id,
-        RenderRow::DetailPanel { .. } => unreachable!(),
-    };
-    h.dom.in_runtime(|| handle.toggle_row_expansion(far_id));
-    h.settle();
-    h.settle();
-    let s = h.state();
-    let top_after = *layout.scroll_top.borrow();
-    // The browser shows the grown panel from the moment it grew, so a table
-    // that does not correct the offset leaves the row 200 px lower.
-    let after = layout.first_visible(&s, top_after);
-    assert_eq!(
-        after.0, before.0,
-        "the row at the top edge changed from {before:?} to {after:?}"
-    );
+    let opened = 17;
+    // Look for a scroll offset where the panel (view row `opened + 1`) is
+    // drawn above the first row at the top edge.
+    let mut tried = 0;
+    for to in (900..1800).step_by(20) {
+        let panel_height = Rc::new(RefCell::new(120.0_f64));
+        let real: RealHeight = {
+            let panel_height = panel_height.clone();
+            Rc::new(move |i| {
+                if i == opened + 1 {
+                    *panel_height.borrow()
+                } else {
+                    62.0
+                }
+            })
+        };
+        let cfg = Cfg {
+            ungrouped: true,
+            detail: true,
+            page_size: Some(200),
+            ..Cfg::default()
+        };
+        let (mut h, layout) = mount(cfg, real, true);
+        let id = match &visible_view(&h.state())[opened] {
+            RenderRow::Data { id, .. } => *id,
+            RenderRow::DetailPanel { .. } => panic!("row {opened} is a panel"),
+        };
+        let handle = h.handle();
+        h.dom.in_runtime(|| handle.toggle_row_expansion(id));
+        h.settle();
+        let to = f64::from(to);
+        jump(&mut h, &layout, to);
+        h.settle();
+        h.settle();
+        let s = h.state();
+        let top_before = *layout.scroll_top.borrow();
+        let before = layout.first_visible(&s, top_before);
+        let panel_drawn = layout.drawn(&s).iter().any(|r| r.index == opened + 1);
+        if !panel_drawn || before.0 <= opened + 1 {
+            continue;
+        }
+        tried += 1;
+        // The panel's content loads and it grows by 200 px. Nothing measures
+        // again until something else triggers it; opening a row far below
+        // (past the drawn rows) does that.
+        *panel_height.borrow_mut() = 320.0;
+        let far_id = match &visible_view(&s)[70] {
+            RenderRow::Data { id, .. } => *id,
+            RenderRow::DetailPanel { .. } => panic!("row 70 is a panel"),
+        };
+        h.dom.in_runtime(|| handle.toggle_row_expansion(far_id));
+        h.settle();
+        h.settle();
+        let top_after = *layout.scroll_top.borrow();
+        let after = layout.first_visible(&h.state(), top_after);
+        assert_eq!(
+            after.0, before.0,
+            "jump {to}: the row at the top edge changed from {before:?} to {after:?}"
+        );
+        assert!(
+            (after.1 - before.1).abs() <= 1.0,
+            "jump {to}: the visible row moved from {before:?} to {after:?} \
+             (scroller {top_before} -> {top_after})"
+        );
+        // The grown panel pushed the content down by 200 px, so the scroller
+        // had to follow by the same amount.
+        assert!(
+            ((top_after - top_before) - 200.0).abs() <= 1.0,
+            "jump {to}: the scroller went from {top_before} to {top_after}, expected +200"
+        );
+    }
     assert!(
-        (after.1 - before.1).abs() <= 1.0,
-        "the visible row moved from {before:?} to {after:?} (scroller {top_before} -> {top_after})"
+        tried > 0,
+        "no scroll offset drew the panel above the viewport"
     );
 }
