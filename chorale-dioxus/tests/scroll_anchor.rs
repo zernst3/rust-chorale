@@ -356,3 +356,61 @@ fn a_detail_panel_growing_above_the_viewport_does_not_move_the_visible_row() {
         "no scroll offset drew the panel above the viewport"
     );
 }
+
+/// Opening a detail panel does not clear the height cache, which is keyed by
+/// view index, so the cached heights below the panel belong to their
+/// neighbors. A jump back to rows measured before must not read that as a move.
+#[test]
+fn a_jump_back_after_a_panel_opened_above_keeps_the_visible_row() {
+    let opened = 2;
+    let panel_open: Rc<RefCell<bool>> = Rc::new(RefCell::new(false));
+    let real: RealHeight = {
+        let panel_open = panel_open.clone();
+        Rc::new(move |i| {
+            let open = *panel_open.borrow();
+            if open && i == opened + 1 {
+                120.0
+            } else {
+                // Height of the data row shown at view index `i`.
+                let data = if open && i > opened + 1 { i - 1 } else { i };
+                45.0 + ((data * 17) % 41) as f64
+            }
+        })
+    };
+    let cfg = Cfg {
+        ungrouped: true,
+        detail: true,
+        page_size: Some(200),
+        ..Cfg::default()
+    };
+    let (mut h, layout) = mount(cfg, real, true);
+    // Measure rows far down, then go back to the top.
+    jump(&mut h, &layout, 1200.0);
+    h.settle();
+    h.settle();
+    jump(&mut h, &layout, 0.0);
+    h.settle();
+    h.settle();
+    let id = match &visible_view(&h.state())[opened] {
+        RenderRow::Data { id, .. } => *id,
+        RenderRow::DetailPanel { .. } => panic!("row {opened} is a panel"),
+    };
+    *panel_open.borrow_mut() = true;
+    let handle = h.handle();
+    h.dom.in_runtime(|| handle.toggle_row_expansion(id));
+    h.settle();
+    h.settle();
+    // Back to rows measured before the panel opened.
+    let to = 1200.0;
+    let start = jump(&mut h, &layout, to);
+    h.settle();
+    h.settle();
+    assert_kept(
+        &h,
+        &layout,
+        to,
+        start,
+        false,
+        "jump back after a panel opened above",
+    );
+}
