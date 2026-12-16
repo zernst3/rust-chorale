@@ -1,0 +1,333 @@
+//! Scroll anchoring after a row measurement (issue #83).
+//!
+//! A virtualized table measures the rows it has drawn and records their real
+//! heights. A user who scrolls to a row and lets go must keep that place: after the
+//! table has measured, the scroll offset and the row at the top edge of the
+//! viewport are what they were right after the scroll, unless a row above the
+//! viewport changed height, and then the row at the top edge still keeps its
+//! offset from the viewport top.
+//!
+//! The harness (`tests/common/mod.rs`) mounts the real `Table` in a `VirtualDom`
+//! with a fake document. Here the fake document is a layout model of a browser:
+//! it reads the table's own state to decide which rows are drawn and how tall the
+//! top spacer is, gives every drawn row its real height and applies the
+//! `scrollTop` writes the table sends. The numbers below are therefore the
+//! geometry a browser would produce for the markup the table renders.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::wildcard_imports)]
+
+mod common;
+
+use chorale_core::{
+    set_scroll, visible_grouped_view, visible_view, visible_window_variable, RenderRow,
+};
+use common::*;
+
+/// Height of the sticky `<thead>` that sits above the first body row.
+const THEAD: f64 = 41.0;
+
+/// Real height of the view row with this index (the table's estimate is 40).
+type RealHeight = Rc<dyn Fn(usize) -> f64>;
+
+/// A row the model draws: view index, top in scroll content coordinates, height.
+#[derive(Clone, Copy, Debug)]
+struct Drawn {
+    index: usize,
+    top: f64,
+    height: f64,
+}
+
+#[derive(Clone)]
+struct Layout {
+    real: RealHeight,
+    /// The scroller's `scrollTop` in the model browser.
+    scroll_top: Rc<RefCell<f64>>,
+    slot: Rc<RefCell<Option<UseTableHandle<Item>>>>,
+}
+
+impl Layout {
+    fn new(real: RealHeight) -> Self {
+        Self {
+            real,
+            scroll_top: Rc::new(RefCell::new(0.0)),
+            slot: Rc::new(RefCell::new(None)),
+        }
+    }
+
+    /// The rows the table draws for `s`, with their real heights, under the
+    /// top spacer the table renders for `s`.
+    fn drawn(&self, s: &TableState<Item>) -> Vec<Drawn> {
+        let (start, end, spacer) = if s.grouping.is_empty() {
+            let total = visible_view(s).len();
+            let win = visible_window_variable(
+                &s.row_heights,
+                s.scroll_top,
+                s.viewport_height,
+                s.row_height,
+                total,
+                s.buffer_rows,
+            );
+            (win.start_index, win.end_index + 1, win.top_pad_px)
+        } else {
+            // Grouped virtualized: the window and the spacers use the fixed row height.
+            let len = visible_grouped_view(s).len();
+            let raw_start = (s.scroll_top / s.row_height).floor() as usize;
+            let visible = (s.viewport_height / s.row_height).ceil() as usize;
+            let start = raw_start.saturating_sub(s.buffer_rows);
+            let end = (raw_start + visible + s.buffer_rows).min(len);
+            (start.min(end), end, start.min(end) as f64 * s.row_height)
+        };
+        let mut top = THEAD + spacer;
+        (start..end)
+            .map(|index| {
+                let height = (self.real)(index);
+                let row = Drawn { index, top, height };
+                top += height;
+                row
+            })
+            .collect()
+    }
+
+    /// The first row whose top edge is at or below the sticky header when the
+    /// scroller is at `scroll_top`, as `(index, top edge relative to the viewport)`.
+    fn first_visible(&self, s: &TableState<Item>, scroll_top: f64) -> (usize, f64) {
+        let row = self
+            .drawn(s)
+            .into_iter()
+            .find(|r| r.top >= scroll_top + THEAD - 0.01)
+            .expect("a row at the top of the viewport");
+        (row.index, row.top - scroll_top)
+    }
+
+    /// Answers the table's measurement script from the model, applies its
+    /// `scrollTop` writes.
+    fn reply(&self) -> Reply {
+        let me = self.clone();
+        Rc::new(move |js: &str| {
+            if let Some(v) = script_scroll_write(js) {
+                *me.scroll_top.borrow_mut() = v;
+            }
+            let measures_table = js.contains("tr[data-chorale-index]")
+                && !js.contains("chorale:measure-row\"")
+                && !js.contains("chorale:measure-row ");
+            if !measures_table {
+                return serde_json::Value::Null;
+            }
+            let Some(handle) = *me.slot.borrow() else {
+                return serde_json::Value::Null;
+            };
+            let s = handle.signal().peek().clone();
+            let with_tops = js.contains("chorale:measure-table");
+            let lines: Vec<String> = me
+                .drawn(&s)
+                .iter()
+                .map(|r| {
+                    if with_tops {
+                        format!("{}:{}:{}", r.index, r.height, r.top)
+                    } else {
+                        format!("{}:{}", r.index, r.height)
+                    }
+                })
+                .collect();
+            serde_json::Value::String(lines.join("\n"))
+        })
+    }
+}
+
+/// Mount the table. With `measured_first` the table has measured the rows
+/// drawn at the top before the user scrolls. Without it the user scrolls
+/// before the first measurement (a jump right after the table opens), so
+/// the height cache is empty at the jump.
+fn mount(cfg: Cfg, real: RealHeight, measured_first: bool) -> (Harness, Layout) {
+    let layout = Layout::new(real);
+    let mut h = Harness::with_reply(cfg, layout.reply());
+    *layout.slot.borrow_mut() = Some(h.handle());
+    if measured_first {
+        // The table mounted before the model could read its state, so the
+        // first measurement found no rows. A data refresh measures again.
+        let handle = h.handle();
+        h.dom.in_runtime(|| {
+            let mut sig = handle.signal();
+            let mut s = sig.peek().clone();
+            s.data_generation += 1;
+            sig.set(s);
+        });
+        h.settle();
+    }
+    (h, layout)
+}
+
+/// Move the model scroller to `to` and deliver the scroll event, the way a
+/// scrollbar drag or `scrollIntoView` does. Returns what the user sees right
+/// after the jump: the row at the top edge and its offset from the viewport top.
+fn jump(h: &mut Harness, layout: &Layout, to: f64) -> (usize, f64) {
+    let seen = layout.first_visible(&set_scroll(&h.state(), to), to);
+    *layout.scroll_top.borrow_mut() = to;
+    h.fire("scroll", wheel_scroll(to), h.scroll_element());
+    seen
+}
+
+fn assert_kept(h: &Harness, layout: &Layout, start_top: f64, start: (usize, f64), what: &str) {
+    let s = h.state();
+    let top = *layout.scroll_top.borrow();
+    let end = layout.first_visible(&s, top);
+    assert!(
+        (top - start_top).abs() <= 1.0,
+        "{what}: the table moved the scroller by itself from {start_top} to {top}"
+    );
+    assert!(
+        (s.scroll_top - top).abs() <= 1.0,
+        "{what}: the state offset {} and the scroller offset {top} differ",
+        s.scroll_top
+    );
+    assert_eq!(
+        end.0, start.0,
+        "{what}: the row at the top edge changed from {start:?} to {end:?}"
+    );
+    assert!(
+        (end.1 - start.1).abs() <= 1.0,
+        "{what}: the row at the top edge moved from {start:?} to {end:?}"
+    );
+}
+
+fn variable_cfg() -> Cfg {
+    Cfg {
+        ungrouped: true,
+        variable: true,
+        page_size: Some(200),
+        ..Cfg::default()
+    }
+}
+
+fn kept_after_jump(cfg: &Cfg, real: &RealHeight, targets: &[f64], what: &str) {
+    for measured_first in [true, false] {
+        for to in targets {
+            let (mut h, layout) = mount(cfg.clone(), real.clone(), measured_first);
+            let start = jump(&mut h, &layout, *to);
+            h.settle();
+            h.settle();
+            let what = format!("{what}, jump to {to}, measured before the jump: {measured_first}");
+            assert_kept(&h, &layout, *to, start, &what);
+        }
+    }
+}
+
+#[test]
+fn rows_taller_than_the_estimate_keep_their_place_after_measurement() {
+    let real: RealHeight = Rc::new(|_| 62.0);
+    kept_after_jump(
+        &variable_cfg(),
+        &real,
+        &[443.0, 1200.0],
+        "62 px rows, estimate 40",
+    );
+}
+
+#[test]
+fn rows_shorter_than_the_estimate_keep_their_place_after_measurement() {
+    let real: RealHeight = Rc::new(|_| 25.0);
+    kept_after_jump(
+        &variable_cfg(),
+        &real,
+        &[443.0, 1200.0],
+        "25 px rows, estimate 40",
+    );
+}
+
+#[test]
+fn rows_of_different_heights_keep_their_place_after_measurement() {
+    let real: RealHeight = Rc::new(|i| 45.0 + ((i * 17) % 41) as f64);
+    kept_after_jump(
+        &variable_cfg(),
+        &real,
+        &[443.0, 1200.0],
+        "mixed row heights",
+    );
+}
+
+#[test]
+fn a_grouped_virtualized_table_keeps_its_place_after_measurement() {
+    let cfg = Cfg {
+        virtualized: true,
+        ..Cfg::default()
+    };
+    let real: RealHeight = Rc::new(|_| 62.0);
+    kept_after_jump(
+        &cfg,
+        &real,
+        &[443.0, 1200.0],
+        "grouped, 62 px rows, estimate 40",
+    );
+}
+
+/// The case anchoring exists for: a detail panel above the viewport grows
+/// after it was measured, and the row at the top edge must not move.
+#[test]
+fn a_detail_panel_growing_above_the_viewport_does_not_move_the_visible_row() {
+    let panel_index: Rc<RefCell<Option<usize>>> = Rc::new(RefCell::new(None));
+    let panel_height = Rc::new(RefCell::new(120.0_f64));
+    let real: RealHeight = {
+        let panel_index = panel_index.clone();
+        let panel_height = panel_height.clone();
+        Rc::new(move |i| {
+            if *panel_index.borrow() == Some(i) {
+                *panel_height.borrow()
+            } else {
+                62.0
+            }
+        })
+    };
+    let cfg = Cfg {
+        ungrouped: true,
+        detail: true,
+        page_size: Some(200),
+        ..Cfg::default()
+    };
+    let (mut h, layout) = mount(cfg, real, true);
+    // Scroll somewhere mid list, then open the row two rows above the top edge,
+    // so its panel sits just above the viewport inside the drawn rows.
+    let to = 1200.0;
+    jump(&mut h, &layout, to);
+    h.settle();
+    let (first, _) = layout.first_visible(&h.state(), to);
+    let opened = first - 2;
+    let id = match &visible_view(&h.state())[opened] {
+        RenderRow::Data { id, .. } => *id,
+        RenderRow::DetailPanel { .. } => panic!("row {opened} is a panel"),
+    };
+    *panel_index.borrow_mut() = Some(opened + 1);
+    let handle = h.handle();
+    h.dom.in_runtime(|| handle.toggle_row_expansion(id));
+    h.settle();
+    h.settle();
+    // What the user sees now is the reference.
+    let top_before = *layout.scroll_top.borrow();
+    let before = layout.first_visible(&h.state(), top_before);
+    // The panel's content loads and it grows by 200 px. Nothing re-measures
+    // until the table measures again; opening a row far below does that.
+    *panel_height.borrow_mut() = 320.0;
+    let far = visible_view(&h.state())
+        .iter()
+        .rposition(|r| matches!(r, RenderRow::Data { .. }))
+        .expect("a last data row");
+    let far_id = match &visible_view(&h.state())[far] {
+        RenderRow::Data { id, .. } => *id,
+        RenderRow::DetailPanel { .. } => unreachable!(),
+    };
+    h.dom.in_runtime(|| handle.toggle_row_expansion(far_id));
+    h.settle();
+    h.settle();
+    let s = h.state();
+    let top_after = *layout.scroll_top.borrow();
+    // The browser shows the grown panel from the moment it grew, so a table
+    // that does not correct the offset leaves the row 200 px lower.
+    let after = layout.first_visible(&s, top_after);
+    assert_eq!(
+        after.0, before.0,
+        "the row at the top edge changed from {before:?} to {after:?}"
+    );
+    assert!(
+        (after.1 - before.1).abs() <= 1.0,
+        "the visible row moved from {before:?} to {after:?} (scroller {top_before} -> {top_after})"
+    );
+}
