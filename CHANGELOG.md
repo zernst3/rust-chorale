@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-15
+
+Fixes the table moving its own scroll offset after the user scrolls, in virtualized tables with variable row heights (#83). Both adapters now require `chorale-core` 0.3.1. No signature changed; `chorale-core` gains one function and two types.
+
+### Fixed
+
+- **Scroll anchoring moved the scroller after a scroll or jump (#83, both adapters).** About a frame after the user scrolled, the row measurement loop wrote `scrollTop` itself and the row the user was looking at slid out of view. With `row_height` 40 and rows that render 62 px tall, a scroll to offset 443 was followed by a write that moved the content by hundreds of pixels. The loop summed `measured - estimate` for every measured row above the viewport. Only drawn rows are measured and a drawn row already sits in the DOM at its real height, so the browser's `scrollTop` already accounts for it: the loop counted it twice. Setting `row_height` to the real height only shrank the error. The rule is now: the row at the top edge of the viewport (below a sticky header) keeps its offset from the viewport top. The scroller moves only for a drawn row above that row whose height changed since the previous measurement (a detail panel that grew) and for rows that entered the drawn window above the previous one (they replaced estimate spacer with their real height). A first measurement, or one after a jump to rows the previous window did not touch, moves nothing.
+- **A measurement is repeated after new heights are recorded.** Recording heights can move the drawn window, and the rows that enter above it are drawn before they are measured. The measurement trigger now includes the number of cached heights, so those rows are measured and corrected in the next pass. It ends once heights are stable (the 0.5 px threshold is unchanged).
+- **Grouped virtualized tables use measured row heights (#82, both adapters).** The grouped window and both spacers came from the fixed `row_height`, so with wrapped rows (62 px against a 40 px estimate) the content ran about 55 percent faster than the scroll and stepped each time a row crossed the top of the window. They now come from the same prefix sum over measured heights as a flat table. In Dioxus group header rows are measured too and keyboard reveal estimates grouped rows from measured heights. In Leptos the grouped window is measured when `variable_row_height` is on; without it nothing is measured and the window stays uniform.
+- **A jump never moves the scroller.** A first measurement or a jump to rows the previous window did not touch leaves `scrollTop` alone even when the cached heights of those rows are stale (a detail panel was toggled, rows were rewrapped).
+
+### Added
+
+- **New public API in `chorale-core`: `anchored_scroll_top`, `AnchorInput` and `MeasuredRow`.** A pure function (no DOM, no clock) that takes one `AnchorInput` (scroller offset, cached heights, measured rows and the estimate, plus optionally the sticky header height and the previous window) and returns the new offset. `AnchorInput` and `MeasuredRow` are `#[non_exhaustive]` and built with `AnchorInput::new(..).with_top_inset(..).with_previous_window(..)` and `MeasuredRow::new(height, top)`, so inputs can be added in a 0.3.x release without breaking callers. Both adapters call it. The rustdoc has a doctest example. Unit tests cover the 40 versus 62 px case, rows shorter than the estimate, a jump and a growing detail panel.
+
+### Known limits (not changed here)
+
+- **Rows that enter above the window before they are measured still move the content once, and the scroller follows.** After a jump into rows never measured, or while scrolling up through them, the rows that enter above the viewport change the content height by (real height minus estimate) each. The correction is written after the next measurement. In Dioxus that is a frame or two. In Leptos the measurement is debounced by 60 ms, so after scrolling up through unmeasured rows and stopping, the view can still move by itself by up to the buffer rows times (real minus estimate), about 66 px in the 40 versus 62 px case. That is no worse than before this release, but it is not gone in Leptos. Measuring rows before they are drawn would remove it and is not part of this fix.
+- In Leptos, group header rows carry no index and are not measured. In a grouped Leptos table whose header rows are not exactly `row_height` tall, the content still steps by that difference each time a header crosses the top of the window. Dioxus measures them.
+- `row_heights` is keyed by view index and is not re-keyed when a detail panel opens above the drawn rows, so the rows below it keep the heights of their old indexes until they are measured again. The scroller no longer moves because of that, but spacer heights (and so the scrollbar length) can be slightly off until those rows are drawn.
+
 ## [0.3.0] - 2026-12-08
 
 Group header content, group header rows as keyboard stops and group header fixes, from hand-testing the new group header hook. Most of it is in the Dioxus adapter; `chorale-core` gains `set_grouped_pagination` and a `collapse_all_groups` fix, and both adapters now require `chorale-core` 0.3.0.
@@ -289,7 +310,8 @@ Affects both the `chorale_core::toggle_sort` free function and the `UseTableHand
 ### Fixed
 - **chorale-dioxus:** Deselected rows retained blue highlight after checkbox toggled off. The deselected branch of `data_tr` emitted `style=""` which Dioxus 0.7's attribute diff did not reliably propagate as "unset". Fixed by emitting `background: transparent` explicitly so the deselected state always overrides the prior inline style. (`0dea27f`)
 
-[Unreleased]: https://github.com/zernst3/rust-chorale/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/zernst3/rust-chorale/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/zernst3/rust-chorale/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/zernst3/rust-chorale/compare/v0.2.3...v0.3.0
 [0.2.0]: https://github.com/zernst3/rust-chorale/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/zernst3/rust-chorale/releases/tag/v0.1.0

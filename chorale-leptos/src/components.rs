@@ -17,7 +17,10 @@ use chorale_core::{
     Theme, VirtualWindow, DETAIL_EXPANDER_COLUMN, THEME_ROOT_CLASS,
 };
 #[cfg(target_arch = "wasm32")]
-use chorale_core::{batch_record_row_heights, paste_tsv_into_range, to_clipboard_tsv};
+use chorale_core::{
+    anchored_scroll_top, batch_record_row_heights, paste_tsv_into_range, to_clipboard_tsv,
+    AnchorInput, MeasuredRow,
+};
 use leptos::html;
 use leptos::prelude::*;
 #[cfg(target_arch = "wasm32")]
@@ -2586,9 +2589,18 @@ where
                     s.rows.len(),
                     s.page,
                     s.page_size,
+                    // Recording heights can move the drawn window (rows that
+                    // enter above it are drawn at their real height before
+                    // they are measured), so a new set of cached heights
+                    // measures again. The 0.5 px threshold below ends the
+                    // chain once heights are stable.
+                    s.row_heights.len(),
                 )
             })
         });
+        // First and last view index drawn at the previous measurement (see
+        // `chorale_core::anchored_scroll_top`).
+        let previous_window: StoredValue<Option<(usize, usize)>> = StoredValue::new(None);
         // Holds the pending debounced-measurement timeout so a newer trigger
         // can cancel it (see the debounce comment in the Effect below).
         let meas_debounce: StoredValue<Option<TimeoutHandle>> = StoredValue::new(None);
@@ -2644,7 +2656,11 @@ where
                     else {
                         return;
                     };
-                    let mut measurements: HashMap<usize, f64> = HashMap::new();
+                    // Where the container's scroll content starts, so a row's rect
+                    // top becomes a top edge in scroll content coordinates.
+                    let base = container.get_bounding_client_rect().top()
+                        - f64::from(container.scroll_top());
+                    let mut rows: HashMap<usize, MeasuredRow> = HashMap::new();
                     for i in 0..node_list.length() {
                         let Some(node) = node_list.item(i) else {
                             continue;
@@ -2658,12 +2674,26 @@ where
                         else {
                             continue;
                         };
-                        measurements.insert(idx, el.get_bounding_client_rect().height());
+                        let rect = el.get_bounding_client_rect();
+                        rows.insert(idx, MeasuredRow::new(rect.height(), rect.top() - base));
                     }
-                    if measurements.is_empty() {
+                    if rows.is_empty() {
                         return;
                     }
-                    let total = visible.with_untracked(Vec::len);
+                    let measurements: HashMap<usize, f64> =
+                        rows.iter().map(|(k, m)| (*k, m.height)).collect();
+                    let window = rows.keys().min().copied().zip(rows.keys().max().copied());
+                    // A sticky header covers the top of the viewport.
+                    let top_inset = if sticky_header {
+                        container
+                            .query_selector(":scope > table > thead")
+                            .ok()
+                            .flatten()
+                            .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok())
+                            .map_or(0.0, |el| f64::from(el.offset_height()))
+                    } else {
+                        0.0
+                    };
                     // Compute the diff check, scroll anchoring, and the new state in
                     // one untracked read. try_* accessors make a stale fire after the
                     // table subtree is disposed a silent no-op instead of a panic.
@@ -2681,40 +2711,32 @@ where
                         if !any_changed {
                             return None;
                         }
-                        // Scroll anchoring: when a row's measured height changes
-                        // (typically a freshly-rendered detail panel going from
-                        // estimate → real), the total height of all rows ABOVE the
-                        // current scroll position can change too. Applying the new
-                        // measurements without adjusting scroll_top shifts visible
-                        // content by the delta — the user sees that as a jump. Sum
-                        // the per-row height delta for every row whose top edge sits
-                        // above cur.scroll_top, bump scroll_top by that sum, and
-                        // write it back to the DOM scroll container so the visible
-                        // content stays visually anchored. Math is identical to the
-                        // chorale-dioxus VIRT-2 anchoring loop.
+                        // Scroll anchoring (issue #83): rows that are drawn already
+                        // sit in the DOM at their real height, so recording them
+                        // moves nothing. Only a drawn row above the viewport that
+                        // changed height since the previous measurement, or entered
+                        // the window above the previous one, moves the content. The
+                        // core function sums exactly those and keeps the row at the
+                        // top edge where it is. Same call as the chorale-dioxus loop.
                         let cur_scroll = cur.scroll_top;
-                        let default_h = cur.row_height;
-                        let mut row_top_with_old = 0.0_f64;
-                        let mut scroll_delta = 0.0_f64;
-                        for idx in 0..total {
-                            let old_h = cur.row_heights.get(&idx).copied().unwrap_or(default_h);
-                            if row_top_with_old >= cur_scroll {
-                                break;
-                            }
-                            if let Some(new_h) = measurements.get(&idx).copied() {
-                                let bounded_old = old_h.max(0.0);
-                                let bounded_new = new_h.max(0.0);
-                                scroll_delta += bounded_new - bounded_old;
-                            }
-                            row_top_with_old += old_h.max(0.0);
-                        }
-                        let new_scroll = (cur_scroll + scroll_delta).max(0.0);
+                        let anchored = anchored_scroll_top(
+                            &AnchorInput::new(cur_scroll, &cur.row_heights, &rows, cur.row_height)
+                                .with_top_inset(top_inset)
+                                .with_previous_window(previous_window.get_value()),
+                        );
+                        let scroll_delta = anchored - cur_scroll;
+                        let new_scroll = if scroll_delta.abs() > 0.5 {
+                            anchored
+                        } else {
+                            cur_scroll
+                        };
                         let mut new_state = batch_record_row_heights(cur, &measurements);
                         new_state.scroll_top = new_scroll;
                         Some((new_state, new_scroll, scroll_delta))
                     }) else {
                         return;
                     };
+                    previous_window.set_value(window);
                     if let Some((new_state, new_scroll, scroll_delta)) = update {
                         let _ = sig.try_set(new_state);
                         if scroll_delta.abs() > 0.5 {
@@ -3563,25 +3585,16 @@ where
                                 // all would put every row in the DOM and freeze
                                 // the page on large datasets. Window it exactly
                                 // like the non-grouped virtualized path below:
-                                // grouped rows are uniform row_height, so the
-                                // same fixed-height visible_window math applies,
-                                // and top/bottom spacer rows
-                                // (start_index * row_height and
-                                // (total - end_index - 1) * row_height) keep the
-                                // scrollbar geometry of the full list.
-                                //
-                                // VIRT-2 note: this path deliberately stays on
-                                // the uniform window even when
-                                // variable_row_height is on. Detail panels
-                                // (the variable-height case) cannot appear
-                                // here — core's GroupedRow has no DetailPanel
-                                // variant, so grouping + master/detail cannot
-                                // combine today. If core ever adds grouped
-                                // detail panels, switch this to
-                                // visible_window_variable like the non-grouped
-                                // path above.
+                                // the same prefix sum over measured heights
+                                // (visible_window_variable, `row_height` for rows
+                                // not measured yet) sizes the window and both
+                                // spacer rows, so wrapped rows do not make the
+                                // content run faster than the scroll (#82).
+                                // Without variable_row_height nothing is
+                                // measured and the window is the uniform one.
                                 let total = grouped_rows.len();
-                                let gwin = visible_window(
+                                let gwin = visible_window_variable(
+                                    &s.row_heights,
                                     s.scroll_top,
                                     s.viewport_height,
                                     row_height,
