@@ -155,6 +155,31 @@ mod tests {
     }
 
     #[test]
+    fn a_jump_onto_rows_with_stale_cached_heights_does_not_move_the_scroller() {
+        // Rows 25..=40 were cached at 40 px, but a detail panel opened or the
+        // table was resized since, so they are 62 px now. The user jumps there
+        // from a window (0, 16) that did not touch them: nothing moved on screen
+        // between the first frame after the jump and the measurement.
+        let mut cached: HashMap<usize, f64> = (0..=16).map(|i| (i, 62.0)).collect();
+        cached.extend((25..=40).map(|i| (i, 40.0)));
+        let measured = drawn(25, 40, 1054.0 + 8.0 * 40.0, 62.0);
+        let new = anchored_scroll_top(1500.0, 0.0, &cached, &measured, EST, Some((0, 16)));
+        assert!((new - 1500.0).abs() < f64::EPSILON, "moved to {new}");
+    }
+
+    #[test]
+    fn a_cached_row_that_enters_above_the_previous_window_still_moves_the_scroller() {
+        // The spacer used the cached 40 px for rows 6 and 7; they are drawn at
+        // 62 px now and entered above the previous window (8, 24).
+        let mut cached: HashMap<usize, f64> = (8..=24).map(|i| (i, 62.0)).collect();
+        cached.insert(6, 40.0);
+        cached.insert(7, 40.0);
+        let measured = drawn(6, 24, 240.0, 62.0);
+        let new = anchored_scroll_top(443.0, 0.0, &cached, &measured, EST, Some((8, 24)));
+        assert!((new - (443.0 + 44.0)).abs() < 1e-9, "moved to {new}");
+    }
+
+    #[test]
     fn rows_that_entered_above_the_previous_window_move_the_scroller_by_their_growth() {
         // First measurement drew rows 8..=24 at 62 px. Recording them moved
         // the window start to row 6, which drew rows 6 and 7 at 62 px where
