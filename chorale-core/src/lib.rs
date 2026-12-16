@@ -33,6 +33,7 @@
 
 #![warn(missing_docs)]
 
+mod anchor;
 pub mod clipboard;
 mod column;
 mod error;
@@ -387,6 +388,18 @@ pub use transitions::prev_editable_cell;
 /// only one `TableState` clone. The adapter measurement loop uses this to
 /// avoid N signal writes for an N-row virtual window.
 pub use transitions::batch_record_row_heights;
+
+/// Where the scroller must be after measured row heights are recorded so the
+/// row at the top edge of the viewport stays where the user sees it.
+///
+/// A pure function of the measured geometry and the cached heights. Both
+/// adapters call it from their row measurement loop. See the module docs of
+/// the implementation for the rule.
+pub use anchor::anchored_scroll_top;
+
+/// One measured row (height and top edge in scroll content coordinates), the
+/// input of [`anchored_scroll_top`].
+pub use anchor::MeasuredRow;
 
 /// Clear the variable-row-height cache (e.g. on data reload).
 ///
