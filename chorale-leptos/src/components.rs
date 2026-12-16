@@ -19,7 +19,7 @@ use chorale_core::{
 #[cfg(target_arch = "wasm32")]
 use chorale_core::{
     anchored_scroll_top, batch_record_row_heights, paste_tsv_into_range, to_clipboard_tsv,
-    MeasuredRow,
+    AnchorInput, MeasuredRow,
 };
 use leptos::html;
 use leptos::prelude::*;
@@ -2675,13 +2675,7 @@ where
                             continue;
                         };
                         let rect = el.get_bounding_client_rect();
-                        rows.insert(
-                            idx,
-                            MeasuredRow {
-                                height: rect.height(),
-                                top: rect.top() - base,
-                            },
-                        );
+                        rows.insert(idx, MeasuredRow::new(rect.height(), rect.top() - base));
                     }
                     if rows.is_empty() {
                         return;
@@ -2726,12 +2720,9 @@ where
                         // top edge where it is. Same call as the chorale-dioxus loop.
                         let cur_scroll = cur.scroll_top;
                         let anchored = anchored_scroll_top(
-                            cur_scroll,
-                            top_inset,
-                            &cur.row_heights,
-                            &rows,
-                            cur.row_height,
-                            previous_window.get_value(),
+                            &AnchorInput::new(cur_scroll, &cur.row_heights, &rows, cur.row_height)
+                                .with_top_inset(top_inset)
+                                .with_previous_window(previous_window.get_value()),
                         );
                         let scroll_delta = anchored - cur_scroll;
                         let new_scroll = if scroll_delta.abs() > 0.5 {
