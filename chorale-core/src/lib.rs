@@ -401,6 +401,10 @@ pub use anchor::anchored_scroll_top;
 /// input of [`anchored_scroll_top`].
 pub use anchor::MeasuredRow;
 
+/// The inputs of [`anchored_scroll_top`] (`#[non_exhaustive]`, built with
+/// [`AnchorInput::new`]).
+pub use anchor::AnchorInput;
+
 /// Clear the variable-row-height cache (e.g. on data reload).
 ///
 /// [`toggle_sort`], [`set_filter`], and [`set_page`] call this implicitly.

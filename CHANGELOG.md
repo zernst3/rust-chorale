@@ -20,7 +20,7 @@ Fixes the table moving its own scroll offset after the user scrolls, in virtuali
 
 ### Added
 
-- **`anchored_scroll_top` and `MeasuredRow` in `chorale-core`.** A pure function (no DOM, no clock) that takes the scroller offset, the sticky header height, the cached heights, the measured rows (height and top edge) and the previous window and returns the new offset. Both adapters call it. Unit tests cover the 40 versus 62 px case, rows shorter than the estimate, a jump and a growing detail panel.
+- **New public API in `chorale-core`: `anchored_scroll_top`, `AnchorInput` and `MeasuredRow`.** A pure function (no DOM, no clock) that takes one `AnchorInput` (scroller offset, cached heights, measured rows, the estimate, and optionally the sticky header height and the previous window) and returns the new offset. `AnchorInput` and `MeasuredRow` are `#[non_exhaustive]` and built with `AnchorInput::new(..).with_top_inset(..).with_previous_window(..)` and `MeasuredRow::new(height, top)`, so inputs can be added in a 0.3.x release without breaking callers. Both adapters call it. The rustdoc has a doctest example. Unit tests cover the 40 versus 62 px case, rows shorter than the estimate, a jump and a growing detail panel.
 
 ### Known limits (not changed here)
 

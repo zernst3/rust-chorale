@@ -12,10 +12,10 @@ use chorale_core::{
     move_active_cell_to_edge, next_editable_cell, paste_tsv_into_range, prev_editable_cell,
     scrollable_columns, select_all as select_all_range, start_range_selection, theme_stylesheet,
     to_clipboard_tsv, to_csv, visible_grouped_view, visible_view, visible_window,
-    visible_window_variable, ActiveCell, AggregatorKind, Alignment, BadgeVariantMap, CellValue,
-    ClipboardCopyEvent, ClipboardPasteEvent, ColumnDef, ColumnId, CommittedEdit, CurrencyCode,
-    EditorKind, FilterKind, FilterValue, GroupKey, GroupedPaginationMode, GroupedRow, Labels,
-    MeasuredRow, NavDirection, PaginationMode, RenderKind, RenderRow, RowId, SortAction,
+    visible_window_variable, ActiveCell, AggregatorKind, Alignment, AnchorInput, BadgeVariantMap,
+    CellValue, ClipboardCopyEvent, ClipboardPasteEvent, ColumnDef, ColumnId, CommittedEdit,
+    CurrencyCode, EditorKind, FilterKind, FilterValue, GroupKey, GroupedPaginationMode, GroupedRow,
+    Labels, MeasuredRow, NavDirection, PaginationMode, RenderKind, RenderRow, RowId, SortAction,
     SortDirection, SortState, TableState, Theme, VirtualWindow, THEME_ROOT_CLASS,
 };
 use dioxus::prelude::*;
@@ -993,7 +993,7 @@ dioxus.send(parts.join('\n'));"
                             let k = it.next()?.parse::<usize>().ok()?;
                             let height = it.next()?.parse::<f64>().ok()?;
                             let top = it.next()?.parse::<f64>().ok()?;
-                            Some((k, MeasuredRow { height, top }))
+                            Some((k, MeasuredRow::new(height, top)))
                         })
                         .collect();
                     if rows.is_empty() {
@@ -1022,12 +1022,9 @@ dioxus.send(parts.join('\n'));"
                         // the top edge where it is.
                         let cur_scroll = cur.scroll_top;
                         let anchored = anchored_scroll_top(
-                            cur_scroll,
-                            top_inset,
-                            &cur.row_heights,
-                            &rows,
-                            cur.row_height,
-                            previous_window.get(),
+                            &AnchorInput::new(cur_scroll, &cur.row_heights, &rows, cur.row_height)
+                                .with_top_inset(top_inset)
+                                .with_previous_window(previous_window.get()),
                         );
                         let scroll_delta = anchored - cur_scroll;
                         let new_scroll = if scroll_delta.abs() > 0.5 {
