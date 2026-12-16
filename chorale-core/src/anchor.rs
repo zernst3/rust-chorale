@@ -91,15 +91,25 @@ pub fn anchored_scroll_top<S: std::hash::BuildHasher, M: std::hash::BuildHasher>
     let reference = previous_window.filter(|(prev_first, prev_last)| {
         !cached.is_empty() && first <= *prev_last && last >= *prev_first
     });
+    // A jump or a first measurement has no earlier view to keep, whatever the
+    // cache says: its cached heights may be stale (a panel opened, rows rewrapped).
+    let Some((prev_first, prev_last)) = reference else {
+        return scroll_top;
+    };
     let mut shift = 0.0_f64;
     for index in first..anchor {
+        // A row below the previous window came into the drawn rows after the
+        // user saw them: it pushed nothing the user had seen.
+        if index > prev_last {
+            break;
+        }
         let Some(row) = measured.get(&index) else {
             continue;
         };
         let height = row.height.max(0.0);
         if let Some(old) = cached.get(&index) {
             shift += height - old.max(0.0);
-        } else if reference.is_some_and(|(prev_first, _)| index < prev_first) {
+        } else if index < prev_first {
             shift += height - default_row_height.max(0.0);
         }
     }
