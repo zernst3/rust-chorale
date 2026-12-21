@@ -605,6 +605,27 @@ lists the color of every rendered header; pale blue is `rgb(240, 244, 255)`.
 
 ---
 
+### 16b. Scroll anchoring and grouped heights (0.3.1)
+
+Hand test for issues #83 and #82. Use `dx serve --package qa-harness` (Dioxus)
+and `trunk serve` in `examples/leptos-qa-harness` (Leptos). Turn on variable
+row height and make some rows wrap so they are taller than the 40 px estimate.
+
+1. Drag the scrollbar thumb to the middle of the list and let go. Wait a
+   second. The row under the pointer must not slide away. In Leptos it may
+   settle once by a few pixels about 60 ms after you stop (see the CHANGELOG).
+2. Press a row's detail expander near the top of the view. The row you
+   pressed stays put and the panel opens below it.
+3. Open a detail panel, scroll until it is just above the top edge, then let
+   the panel's content grow (for example a taller detail). The row at the top
+   edge keeps its place.
+4. Turn on grouping and Virtualized grouped pagination, with wrapped rows.
+   Scroll slowly with the wheel. The content moves as far as the wheel does
+   and does not step each time a row crosses the top.
+5. Scroll back up through rows already seen. No step, no self-move.
+
+---
+
 ### 17. Column reorder (v0.2.0, Item 9)
 
 **Setup:** `dx serve --package qa-harness`, then enable the **Column Reorder** toggle

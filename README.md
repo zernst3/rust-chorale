@@ -17,9 +17,12 @@ planned for future releases. Inspired by
 
 ## Status
 
-The current release is **v0.3.0**: `chorale-core`, `chorale-dioxus` and
-`chorale-leptos` are published at v0.3.0 (and `chorale-derive` at v0.2.0, whose
-macro is unchanged since 0.2.0) on crates.io. v0.3.0 adds **custom group header
+The current release is **v0.3.1**: `chorale-core`, `chorale-dioxus` and
+`chorale-leptos` are published at v0.3.1 (and `chorale-derive` at v0.2.0, whose
+macro is unchanged since 0.2.0) on crates.io. v0.3.1 fixes the scroll offset
+moving by itself after a scroll in virtualized tables with variable row heights
+(#83): the row at the top edge of the viewport now keeps its place when row
+heights are measured. v0.3.0 added **custom group header
 content** (`group_header_renderer`, Dioxus) and `set_grouped_pagination` on both
 handles. In Dioxus grouped tables the **group header rows are keyboard stops**
 (ARIA treegrid) and the active row stays on screen after every keyboard
