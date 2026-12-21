@@ -297,9 +297,22 @@ impl<TRow: Clone + 'static> UseTableHandle<TRow> {
     }
 
     /// The selection state (None / Partial / All) of a group, for a tri-state header checkbox.
+    ///
+    /// One pass over the rows per call. A host that shows a state in many group headers
+    /// should call [`Self::group_selection_states`] once and look each header up instead.
     #[must_use]
     pub fn group_selection_state(&self, key: &GroupKey) -> chorale_core::GroupSelectionState {
         chorale_core::group_selection_state(&self.inner.read(), key)
+    }
+
+    /// The selection state of every group at every grouping depth, from one pass over the
+    /// rows (see [`chorale_core::group_selection_states`]). A key with no entry is
+    /// `GroupSelectionState::None`.
+    #[must_use]
+    pub fn group_selection_states(
+        &self,
+    ) -> std::collections::HashMap<GroupKey, chorale_core::GroupSelectionState> {
+        chorale_core::group_selection_states(&self.inner.read())
     }
 
     /// Expand all groups (clear `collapsed_groups`).

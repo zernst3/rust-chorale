@@ -274,34 +274,95 @@ pub fn select_all_filtered<TRow: Clone>(state: &TableState<TRow>) -> TableState<
     }
 }
 
+/// The grouping columns for the first `depth` grouping levels, looked up once.
+///
+/// `None` when `depth` is deeper than `state.grouping` or when one of those
+/// grouping columns is not in `state.columns` (such a group has no members,
+/// as before this helper existed).
+fn grouping_columns<TRow: Clone>(
+    state: &TableState<TRow>,
+    depth: usize,
+) -> Option<Vec<&crate::column::ColumnDef<TRow>>> {
+    state
+        .grouping
+        .get(..depth)?
+        .iter()
+        .map(|id| state.columns.iter().find(|c| c.id == *id))
+        .collect()
+}
+
 /// The `RowId`s belonging to a group, filter-aware. A group header at depth `d` carries a
 /// `GroupKey` of the row's first `d+1` group-by column values; a row is in the group when its
-/// values for those columns match. Only currently-visible (post-filter, post-sort) rows are
-/// considered, mirroring [`select_all_filtered`].
+/// values for those columns match. Only rows that pass the current filters are considered,
+/// mirroring [`select_all_filtered`].
+///
+/// One pass over the rows with no sort: membership does not depend on the sort order, and the
+/// callers treat the result as a set. The order of the returned ids is the order of
+/// `state.rows`.
 fn group_member_ids<TRow: Clone>(state: &TableState<TRow>, group_key: &GroupKey) -> Vec<RowId> {
-    let key_parts: Vec<&str> = group_key.0.split('\u{0}').collect();
-    let group_cols: Vec<ColumnId> = state
+    let depth = group_key.0.split('\u{0}').count();
+    let Some(cols) = grouping_columns(state, depth) else {
+        return Vec::new();
+    };
+    let mut values: Vec<String> = Vec::with_capacity(depth);
+    let mut members = Vec::new();
+    for (id, row) in state.rows.iter() {
+        if !state.row_passes_filters(row) {
+            continue;
+        }
+        values.clear();
+        values.extend(cols.iter().map(|c| (c.accessor)(row).to_csv_string()));
+        if GroupKey::from_values(&values) == *group_key {
+            members.push(*id);
+        }
+    }
+    members
+}
+
+/// The member `RowId`s of EVERY group at every grouping depth, filter-aware, from one pass
+/// over the rows (no sort). Keys are built the way [`crate::views::visible_grouped_view`]
+/// builds header keys. A grouping column missing from `state.columns` ends the levels: its
+/// groups and deeper ones get no entry, matching [`group_member_ids`].
+fn group_members_by_key<TRow: Clone>(state: &TableState<TRow>) -> HashMap<GroupKey, Vec<RowId>> {
+    let cols: Vec<&crate::column::ColumnDef<TRow>> = state
         .grouping
         .iter()
-        .take(key_parts.len())
-        .copied()
+        .map_while(|id| state.columns.iter().find(|c| c.id == *id))
         .collect();
-    if group_cols.len() != key_parts.len() {
-        return Vec::new();
+    let mut by_key: HashMap<GroupKey, Vec<RowId>> = HashMap::new();
+    if cols.is_empty() {
+        return by_key;
     }
-    crate::views::filtered_sorted_pairs(state)
-        .into_iter()
-        .filter(|(_, row)| {
-            group_cols.iter().zip(&key_parts).all(|(col, want)| {
-                state
-                    .columns
-                    .iter()
-                    .find(|c| c.id == *col)
-                    .is_some_and(|c| (c.accessor)(row).to_csv_string() == **want)
-            })
-        })
-        .map(|(id, _)| id)
-        .collect()
+    let mut values: Vec<String> = Vec::with_capacity(cols.len());
+    for (id, row) in state.rows.iter() {
+        if !state.row_passes_filters(row) {
+            continue;
+        }
+        values.clear();
+        for col in &cols {
+            values.push((col.accessor)(row).to_csv_string());
+            by_key
+                .entry(GroupKey::from_values(&values))
+                .or_default()
+                .push(*id);
+        }
+    }
+    by_key
+}
+
+/// Tri-state of one group from its members and the selected set.
+fn selection_state_of(
+    members: &[RowId],
+    selected: &std::collections::HashSet<RowId>,
+) -> GroupSelectionState {
+    let n_selected = members.iter().filter(|id| selected.contains(id)).count();
+    if n_selected == 0 {
+        GroupSelectionState::None
+    } else if n_selected == members.len() {
+        GroupSelectionState::All
+    } else {
+        GroupSelectionState::Partial
+    }
 }
 
 /// Whether a group's rows are fully / partly / not selected — drives a tri-state group-header
@@ -317,6 +378,10 @@ pub enum GroupSelectionState {
 }
 
 /// Compute the [`GroupSelectionState`] for a group (filter-aware).
+///
+/// Costs one pass over the rows. To draw a checkbox in every group header, call
+/// [`group_selection_states`] once instead of this function once per header: per header,
+/// the work is the row count times the number of headers.
 #[must_use]
 pub fn group_selection_state<TRow: Clone>(
     state: &TableState<TRow>,
@@ -327,14 +392,51 @@ pub fn group_selection_state<TRow: Clone>(
         return GroupSelectionState::None;
     }
     let selected: std::collections::HashSet<RowId> = state.selection.iter().copied().collect();
-    let n_selected = members.iter().filter(|id| selected.contains(id)).count();
-    if n_selected == 0 {
-        GroupSelectionState::None
-    } else if n_selected == members.len() {
-        GroupSelectionState::All
-    } else {
-        GroupSelectionState::Partial
-    }
+    selection_state_of(&members, &selected)
+}
+
+/// The [`GroupSelectionState`] of every group at every grouping depth (filter-aware), from
+/// one pass over the rows.
+///
+/// Each entry equals what [`group_selection_state`] returns for that key. A key with no entry
+/// (a group with no rows after filtering, or no grouping at all) is
+/// [`GroupSelectionState::None`]. Adapters compute this once per state change and look each
+/// group header up in it, so a table with thousands of rows in hundreds of groups does the
+/// work of one pass rather than one pass per header.
+///
+/// # Example
+///
+/// ```rust
+/// use chorale_core::{
+///     group_selection_states, CellValue, ColumnDef, ColumnId, GroupKey, GroupSelectionState,
+///     RowId, TableState,
+/// };
+///
+/// let a = RowId::new();
+/// let rows = vec![(a, "x"), (RowId::new(), "x"), (RowId::new(), "y")];
+/// let cols = vec![ColumnDef::new(ColumnId("v"), "V", |r: &&str| {
+///     CellValue::Text((*r).to_owned())
+/// })];
+/// let mut state = TableState::new(rows, cols);
+/// state.grouping = vec![ColumnId("v")];
+/// state.selection = vec![a];
+///
+/// let states = group_selection_states(&state);
+/// assert_eq!(states[&GroupKey::from_values(&["x"])], GroupSelectionState::Partial);
+/// assert_eq!(states[&GroupKey::from_values(&["y"])], GroupSelectionState::None);
+/// ```
+#[must_use]
+pub fn group_selection_states<TRow: Clone>(
+    state: &TableState<TRow>,
+) -> HashMap<GroupKey, GroupSelectionState> {
+    let selected: std::collections::HashSet<RowId> = state.selection.iter().copied().collect();
+    group_members_by_key(state)
+        .into_iter()
+        .map(|(key, members)| {
+            let st = selection_state_of(&members, &selected);
+            (key, st)
+        })
+        .collect()
 }
 
 /// Toggle selection for every row in a group (filter-aware). If all of the group's visible
