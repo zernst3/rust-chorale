@@ -5,18 +5,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use chorale_core::{
-    add_disjoint_range, batch_record_row_heights, cancel_edit, clear_active_cell,
-    clear_range_selection, commit_edit, extend_range_to, fill_handle_targets, frozen_left_columns,
-    frozen_right_columns, move_active_cell, move_active_cell_end, move_active_cell_first,
-    move_active_cell_home, move_active_cell_last, move_active_cell_page, move_active_cell_to_edge,
-    next_editable_cell, paste_tsv_into_range, prev_editable_cell, scrollable_columns,
-    select_all as select_all_range, start_range_selection, theme_stylesheet, to_clipboard_tsv,
-    to_csv, visible_grouped_view, visible_view, visible_window, visible_window_variable,
-    ActiveCell, AggregatorKind, Alignment, BadgeVariantMap, CellValue, ClipboardCopyEvent,
-    ClipboardPasteEvent, ColumnDef, ColumnId, CommittedEdit, CurrencyCode, EditorKind, FilterKind,
-    FilterValue, GroupKey, GroupedPaginationMode, GroupedRow, Labels, NavDirection, PaginationMode,
-    RenderKind, RenderRow, RowId, SortAction, SortDirection, SortState, TableState, Theme,
-    VirtualWindow, THEME_ROOT_CLASS,
+    add_disjoint_range, anchored_scroll_top, batch_record_row_heights, cancel_edit,
+    clear_active_cell, clear_range_selection, commit_edit, extend_range_to, fill_handle_targets,
+    frozen_left_columns, frozen_right_columns, move_active_cell, move_active_cell_end,
+    move_active_cell_first, move_active_cell_home, move_active_cell_last, move_active_cell_page,
+    move_active_cell_to_edge, next_editable_cell, paste_tsv_into_range, prev_editable_cell,
+    scrollable_columns, select_all as select_all_range, start_range_selection, theme_stylesheet,
+    to_clipboard_tsv, to_csv, visible_grouped_view, visible_view, visible_window,
+    visible_window_variable, ActiveCell, AggregatorKind, Alignment, AnchorInput, BadgeVariantMap,
+    CellValue, ClipboardCopyEvent, ClipboardPasteEvent, ColumnDef, ColumnId, CommittedEdit,
+    CurrencyCode, EditorKind, FilterKind, FilterValue, GroupKey, GroupedPaginationMode, GroupedRow,
+    Labels, MeasuredRow, NavDirection, PaginationMode, RenderKind, RenderRow, RowId, SortAction,
+    SortDirection, SortState, TableState, Theme, VirtualWindow, THEME_ROOT_CLASS,
 };
 use dioxus::prelude::*;
 
@@ -933,8 +933,17 @@ pub fn Table<TRow: Clone + PartialEq + 'static>(
             s.rows.len(),
             s.page,
             s.page_size,
+            // Recording heights can move the drawn window (the rows that
+            // enter above it are drawn at their real height before they are
+            // measured), so a new set of cached heights measures again. The
+            // 0.5 px threshold below ends the chain once heights are stable.
+            s.row_heights.len(),
         )
     });
+    // First and last view index drawn at the previous measurement (see
+    // `chorale_core::anchored_scroll_top`).
+    let previous_window: std::rc::Rc<std::cell::Cell<Option<(usize, usize)>>> =
+        use_hook(|| std::rc::Rc::new(std::cell::Cell::new(None)));
     {
         let scroll_id_meas = scroll_id.clone();
         let programmatic_effect = programmatic_scroll.clone();
@@ -944,6 +953,7 @@ pub fn Table<TRow: Clone + PartialEq + 'static>(
             let cid = scroll_id_meas.clone();
             let mut sig2 = handle.signal();
             let programmatic_meas = programmatic_effect.clone();
+            let previous_window = previous_window.clone();
             spawn(async move {
                 // Direct-child chain rather than a descendant selector:
                 // `#{cid} > table > tbody > tr[data-chorale-index]`. When a
@@ -954,25 +964,44 @@ pub fn Table<TRow: Clone + PartialEq + 'static>(
                 // parent 0,1,2...) that corrupted the parent's row_heights
                 // HashMap. The direct-child chain stops at the parent's
                 // own tbody.
+                //
+                // Each line is `index:height:top`, the top edge in scroll
+                // content coordinates (`chorale:measure-table` marks the
+                // script for tests).
                 let mut js = dioxus::document::eval(&format!(
-                    r"const rs=document.querySelectorAll('#{cid} > table > tbody > tr[data-chorale-index]');
-const parts=[];
-rs.forEach(r=>{{parts.push(r.getAttribute('data-chorale-index')+':'+r.getBoundingClientRect().height);}});
+                    r"// chorale:measure-table
+const sc=document.getElementById('{cid}');
+const base=sc?sc.getBoundingClientRect().top-sc.scrollTop:0;
+const th=sc?sc.querySelector('thead th'):null;
+const cover=(th&&getComputedStyle(th).position==='sticky')?th.closest('thead').getBoundingClientRect().height:0;
+const rs=document.querySelectorAll('#{cid} > table > tbody > tr[data-chorale-index], #{cid} > table > tbody > tr[data-chorale-group-index]');
+const parts=['cover:'+cover];
+rs.forEach(r=>{{const b=r.getBoundingClientRect();parts.push((r.getAttribute('data-chorale-index')||r.getAttribute('data-chorale-group-index'))+':'+b.height+':'+(b.top-base));}});
 dioxus.send(parts.join('\n'));"
                 ));
                 if let Ok(data) = js.recv::<String>().await {
-                    let measurements: std::collections::HashMap<usize, f64> = data
+                    // The first line, `cover:<px>`, is the height of a sticky
+                    // header that covers the top of the viewport.
+                    let top_inset = data
+                        .lines()
+                        .find_map(|line| line.strip_prefix("cover:")?.parse::<f64>().ok())
+                        .unwrap_or(0.0);
+                    let rows: std::collections::HashMap<usize, MeasuredRow> = data
                         .lines()
                         .filter_map(|line| {
-                            let mut it = line.splitn(2, ':');
+                            let mut it = line.splitn(3, ':');
                             let k = it.next()?.parse::<usize>().ok()?;
-                            let v = it.next()?.parse::<f64>().ok()?;
-                            Some((k, v))
+                            let height = it.next()?.parse::<f64>().ok()?;
+                            let top = it.next()?.parse::<f64>().ok()?;
+                            Some((k, MeasuredRow::new(height, top)))
                         })
                         .collect();
-                    if measurements.is_empty() {
+                    if rows.is_empty() {
                         return;
                     }
+                    let measurements: std::collections::HashMap<usize, f64> =
+                        rows.iter().map(|(k, m)| (*k, m.height)).collect();
+                    let window = rows.keys().min().copied().zip(rows.keys().max().copied());
                     let cur = sig2.read();
                     let mut any_changed = false;
                     for (k, v) in &measurements {
@@ -983,40 +1012,32 @@ dioxus.send(parts.join('\n'));"
                         }
                     }
                     if any_changed {
-                        // Scroll anchoring: when a row's measured height
-                        // changes (typically a freshly-rendered detail panel
-                        // going from estimate → real), the total height of
-                        // all rows ABOVE the current scroll position can
-                        // change too. Applying the new measurements without
-                        // adjusting scroll_top shifts visible content by the
-                        // delta — the user sees that as a jump. Sum the
-                        // per-row height delta for every row whose top edge
-                        // sits above cur.scroll_top, bump scroll_top by that
-                        // sum, and write it back to the DOM so the visible
-                        // content stays visually anchored.
+                        // Scroll anchoring (issue #83): rows that are drawn
+                        // already sit in the DOM at their real height, so
+                        // recording them moves nothing. Only a drawn row
+                        // above the viewport that changed height since the
+                        // previous measurement, or entered the window above
+                        // the previous one, moves the content. The core
+                        // function sums exactly those and keeps the row at
+                        // the top edge where it is.
                         let cur_scroll = cur.scroll_top;
-                        let default_h = cur.row_height;
-                        let mut row_top_with_old = 0.0_f64;
-                        let mut scroll_delta = 0.0_f64;
-                        let total = view.peek().len();
-                        for idx in 0..total {
-                            let old_h = cur.row_heights.get(&idx).copied().unwrap_or(default_h);
-                            if row_top_with_old >= cur_scroll {
-                                break;
-                            }
-                            if let Some(new_h) = measurements.get(&idx).copied() {
-                                let bounded_old = old_h.max(0.0);
-                                let bounded_new = new_h.max(0.0);
-                                scroll_delta += bounded_new - bounded_old;
-                            }
-                            row_top_with_old += old_h.max(0.0);
-                        }
-                        let new_scroll = (cur_scroll + scroll_delta).max(0.0);
+                        let anchored = anchored_scroll_top(
+                            &AnchorInput::new(cur_scroll, &cur.row_heights, &rows, cur.row_height)
+                                .with_top_inset(top_inset)
+                                .with_previous_window(previous_window.get()),
+                        );
+                        let scroll_delta = anchored - cur_scroll;
+                        let new_scroll = if scroll_delta.abs() > 0.5 {
+                            anchored
+                        } else {
+                            cur_scroll
+                        };
 
                         let mut new_state = batch_record_row_heights(&cur, &measurements);
                         new_state.scroll_top = new_scroll;
                         drop(cur);
                         sig2.set(new_state);
+                        previous_window.set(window);
 
                         if scroll_delta.abs() > 0.5 {
                             programmatic_meas.set(Some(new_scroll));
@@ -1027,6 +1048,9 @@ dioxus.send(parts.join('\n'));"
                                 )).recv::<i32>().await;
                             });
                         }
+                    } else {
+                        drop(cur);
+                        previous_window.set(window);
                     }
                 }
             });
@@ -1218,16 +1242,31 @@ dioxus.send(parts.join('\n'));"
     // Rows of the grouped view the body renders: a scroll-driven window in
     // Virtualized grouped mode (with buffer rows), every row otherwise.
     let grouped_len = grouped_view_read.len();
-    let (grouped_start, grouped_end) = if is_virtualized_grouped && grouped_len > 0 {
-        let buf = state.buffer_rows;
-        let raw_start = (state.scroll_top / state.row_height).floor() as usize;
-        let visible = (state.viewport_height / state.row_height).ceil() as usize;
-        let start = raw_start.saturating_sub(buf);
-        let end = (raw_start + visible + buf).min(grouped_len);
-        (start.min(end), end)
-    } else {
-        (0, grouped_len)
-    };
+    // The window and both spacers come from the same prefix sum over the
+    // measured row heights as the flat table (`visible_window_variable`), with
+    // `row_height` for rows not measured yet. A window sized by the estimate
+    // alone drifts from the real content height when rows wrap, so the
+    // content would run faster than the wheel and step at each row.
+    let (grouped_start, grouped_end, grouped_top_pad, grouped_bottom_pad) =
+        if is_virtualized_grouped && grouped_len > 0 {
+            let win = visible_window_variable(
+                &state.row_heights,
+                state.scroll_top,
+                state.viewport_height,
+                state.row_height,
+                grouped_len,
+                state.buffer_rows,
+            );
+            let end = (win.end_index + 1).min(grouped_len);
+            (
+                win.start_index.min(end),
+                end,
+                win.top_pad_px,
+                win.bottom_pad_px,
+            )
+        } else {
+            (0, grouped_len, 0.0, 0.0)
+        };
     // Rows in the <thead>: the header row, plus the filter row when shown.
     let thead_rows = 1 + usize::from(filter_enabled);
     // aria-activedescendant target: the active header row, or the active data
@@ -1928,14 +1967,9 @@ dioxus.send(parts.join('\n'));"
                             // at once and freeze the browser under the DOM weight.
                             // DataRowsOnly mode is already paginated, so no slicing.
                             {
-                                let grouped_len = grouped_view_read.len();
                                 let (start_idx, end_idx) = (grouped_start, grouped_end);
-                                let top_pad_px =
-                                    (start_idx as f64 * state.row_height).max(0.0);
-                                let bottom_pad_px =
-                                    ((grouped_len.saturating_sub(end_idx)) as f64
-                                        * state.row_height)
-                                        .max(0.0);
+                                let top_pad_px = grouped_top_pad.max(0.0);
+                                let bottom_pad_px = grouped_bottom_pad.max(0.0);
                                 rsx! {
                                     if top_pad_px > 0.0 {
                                         tr {
@@ -2486,7 +2520,7 @@ fn ensure_active_row_visible<TRow: Clone + PartialEq + 'static>(
         return;
     }
     // Snapshot the estimate inputs synchronously. A grouped body is sliced
-    // with the fixed row height whatever `variable_row_height` says.
+    // with the measured heights, like a variable-height flat table.
     let (row_idx, scroll_top, viewport_height, row_height, row_heights, variable) = {
         let sig = handle.signal();
         let s = sig.peek();
@@ -2499,7 +2533,7 @@ fn ensure_active_row_visible<TRow: Clone + PartialEq + 'static>(
             s.viewport_height,
             s.row_height,
             s.row_heights.clone(),
-            variable_row_height && s.grouping.is_empty(),
+            variable_row_height || !s.grouping.is_empty(),
         )
     };
     let cid = scroll_container_id.to_owned();
@@ -4860,9 +4894,11 @@ fn group_header_tr<TRow: Clone + PartialEq + 'static>(
             // outline is a stylesheet rule keyed on `data-chorale-active-row`:
             // Dioxus 0.7 drops some inline-style changes on a <tr> (see data_tr).
             // The row index is `data-chorale-group-index`, not
-            // `data-chorale-index`: the VIRT-2 height loop measures every
-            // `tr[data-chorale-index]` and would shift scrollTop for a header
-            // shorter than row_height.
+            // `data-chorale-index`, so a header is told apart from a data row.
+            // The VIRT-2 height loop measures both attributes (the grouped
+            // window and spacers use the measured heights, #82), and the
+            // anchoring rule moves the scroller only for a measured height
+            // change above the anchor row.
             "aria-level": "{aria_level}",
             "aria-expanded": "{expanded}",
             "data-chorale-group-index": "{row_index}",
