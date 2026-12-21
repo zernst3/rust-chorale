@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A grouped table with selection hung on large data.** Each group header's "Select group" checkbox asked `group_selection_state` for its own state, and every call re-ran the full filter and sort over all rows and then scanned them again. The work was the row count times the number of headers on every render, so a project with about 8,500 rows in a few hundred groups never finished its first render. Both adapters now compute every header's state in one pass per view or selection change and look each header up. A first render of 10,000 rows in 500 collapsed groups dropped from 502 pipeline passes worth of column accessor calls to 2 (the two view memos the table already had).
+- `group_selection_state` and `toggle_select_group` no longer sort: membership does not depend on the sort order, so each call is one pass over the rows instead of a sort plus a pass.
+
+### Added
+
+- **`group_selection_states(state)` in `chorale-core`** returns the `GroupSelectionState` of every group at every grouping depth, from one pass over the rows. A key with no entry is `GroupSelectionState::None`. Each entry equals what `group_selection_state` returns for that key.
+- **`group_selection_states()` on the Dioxus and Leptos handles.** A host that shows a selection state in many group headers (for example from `group_header_renderer`) should call it once per render and look each header up, instead of calling `group_selection_state` per header.
+
 ## [0.3.0] - 2026-12-08
 
 Group header content, group header rows as keyboard stops and group header fixes, from hand-testing the new group header hook. Most of it is in the Dioxus adapter; `chorale-core` gains `set_grouped_pagination` and a `collapse_all_groups` fix, and both adapters now require `chorale-core` 0.3.0.
