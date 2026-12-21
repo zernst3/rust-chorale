@@ -322,7 +322,9 @@ fn group_member_ids<TRow: Clone>(state: &TableState<TRow>, group_key: &GroupKey)
 /// The member `RowId`s of EVERY group at every grouping depth, filter-aware, from one pass
 /// over the rows (no sort). Keys are built the way [`crate::views::visible_grouped_view`]
 /// builds header keys. A grouping column missing from `state.columns` ends the levels: its
-/// groups and deeper ones get no entry, matching [`group_member_ids`].
+/// groups and deeper ones get no entry, matching [`group_member_ids`]; so does a row whose
+/// value at some level contains NUL (the key separator): that row has no group at that level
+/// or deeper.
 fn group_members_by_key<TRow: Clone>(state: &TableState<TRow>) -> HashMap<GroupKey, Vec<RowId>> {
     let cols: Vec<&crate::column::ColumnDef<TRow>> = state
         .grouping
@@ -340,7 +342,14 @@ fn group_members_by_key<TRow: Clone>(state: &TableState<TRow>) -> HashMap<GroupK
         }
         values.clear();
         for col in &cols {
-            values.push((col.accessor)(row).to_csv_string());
+            let value = (col.accessor)(row).to_csv_string();
+            // `GroupKey` joins values with NUL unescaped, so a value holding NUL can never
+            // equal a key `group_member_ids` builds: this row has no group at this depth
+            // or deeper, matching `group_selection_state`.
+            if value.contains('\u{0}') {
+                break;
+            }
+            values.push(value);
             by_key
                 .entry(GroupKey::from_values(&values))
                 .or_default()
