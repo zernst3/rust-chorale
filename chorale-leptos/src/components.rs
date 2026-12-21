@@ -6,15 +6,16 @@ use std::sync::Arc;
 use chorale_core::{
     add_disjoint_range, cancel_edit, clear_active_cell, clear_range_selection, commit_edit,
     extend_range_to, fill_handle_targets, frozen_left_columns, frozen_right_columns,
-    move_active_cell, move_active_cell_end, move_active_cell_first, move_active_cell_home,
-    move_active_cell_last, move_active_cell_page, move_active_cell_to_edge, scrollable_columns,
-    select_all as select_all_range, start_range_selection, theme_stylesheet, to_csv,
-    toggle_active_row_expansion, visible_grouped_view, visible_view, visible_window,
+    group_selection_states, move_active_cell, move_active_cell_end, move_active_cell_first,
+    move_active_cell_home, move_active_cell_last, move_active_cell_page, move_active_cell_to_edge,
+    scrollable_columns, select_all as select_all_range, start_range_selection, theme_stylesheet,
+    to_csv, toggle_active_row_expansion, visible_grouped_view, visible_view, visible_window,
     visible_window_variable, ActiveCell, AggregatorKind, Alignment, CellValue, ClipboardCopyEvent,
     ClipboardPasteEvent, ColumnDef, ColumnId, CommittedEdit, EditorKind, FilterKind, FilterValue,
-    GroupKey, GroupedPaginationMode, GroupedRow, Labels, NaiveDate, NavDirection, PaginationMode,
-    RangeSelection, RenderKind, RenderRow, RowId, SortAction, SortDirection, SortState, TableState,
-    Theme, VirtualWindow, DETAIL_EXPANDER_COLUMN, THEME_ROOT_CLASS,
+    GroupKey, GroupSelectionState, GroupedPaginationMode, GroupedRow, Labels, NaiveDate,
+    NavDirection, PaginationMode, RangeSelection, RenderKind, RenderRow, RowId, SortAction,
+    SortDirection, SortState, TableState, Theme, VirtualWindow, DETAIL_EXPANDER_COLUMN,
+    THEME_ROOT_CLASS,
 };
 #[cfg(target_arch = "wasm32")]
 use chorale_core::{
@@ -2060,19 +2061,17 @@ fn render_group_header<TRow: Clone + PartialEq + Send + Sync + 'static>(
     handle: UseTableHandle<TRow>,
     group_header_class: &str,
     selection_enabled: bool,
+    // This group's checkbox state, looked up by the caller in the table's
+    // one-pass `group_selection_states` map (never computed per header).
+    group_sel: GroupSelectionState,
 ) -> AnyView {
     let indent = format!("{}rem", depth as f64 * 1.5);
     let icon = if is_collapsed { "\u{25b6}" } else { "\u{25bc}" };
     let group_header_class = group_header_class.to_owned();
     // Per-group select-all (#31): tri-state checkbox prepended to the header when selection
     // is on. The key is moved into the collapse on:click below, so capture select pieces now.
-    let group_sel = if selection_enabled {
-        handle.group_selection_state(&key)
-    } else {
-        chorale_core::GroupSelectionState::None
-    };
-    let group_all = matches!(group_sel, chorale_core::GroupSelectionState::All);
-    let group_partial = matches!(group_sel, chorale_core::GroupSelectionState::Partial);
+    let group_all = selection_enabled && matches!(group_sel, GroupSelectionState::All);
+    let group_partial = selection_enabled && matches!(group_sel, GroupSelectionState::Partial);
     let key_for_select = key.clone();
     // Per-column aggregate summary. Core computes each group's aggregates
     // (one per column, in effective column order); render them here for any
@@ -2543,6 +2542,23 @@ where
     let grouped_visible = Memo::new(move |_| {
         let _ = view_key.get();
         sig.with_untracked(|s| visible_grouped_view(s))
+    });
+    // The "Select group" checkbox state of every group header, computed once
+    // per view or selection change (one pass over the rows) and looked up by
+    // each header. Asking every header for its own state re-ran the filter
+    // and sort pipeline once per header, so a table with thousands of rows in
+    // hundreds of groups never finished rendering.
+    let selection_key = Memo::new(move |_| sig.with(|s| s.selection.clone()));
+    let group_selection = Memo::new(move |_| {
+        let _ = view_key.get();
+        let _ = selection_key.get();
+        sig.with_untracked(|s| {
+            if selection_enabled && !s.grouping.is_empty() {
+                group_selection_states(s)
+            } else {
+                HashMap::new()
+            }
+        })
     });
 
     // Scroll container NodeRef for programmatic scrollTop reset on page change.
@@ -3517,6 +3533,7 @@ where
                         // ---- tbody rows ----
                         let tbody_content: Vec<AnyView> = if is_grouped {
                             let grouped_rows = grouped_visible.get();
+                            let group_sel_map = group_selection.get();
                             // Renders one grouped row at its ABSOLUTE index in
                             // the flat grouped list. The index feeds
                             // active-cell / range highlighting, so it must be
@@ -3530,7 +3547,12 @@ where
                                         row_count,
                                         is_collapsed,
                                         aggregates,
-                                    } => render_group_header(
+                                    } => {
+                                        let group_sel = group_sel_map
+                                            .get(&key)
+                                            .copied()
+                                            .unwrap_or(GroupSelectionState::None);
+                                        render_group_header(
                                         key,
                                         label,
                                         depth,
@@ -3543,7 +3565,9 @@ where
                                         handle,
                                         &group_header_class,
                                         selection_enabled,
-                                    ),
+                                        group_sel,
+                                    )
+                                    }
                                     GroupedRow::Data(row_id, row) => render_data_row(
                                         &row,
                                         row_id,

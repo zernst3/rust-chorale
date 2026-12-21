@@ -7,16 +7,17 @@ use std::sync::Arc;
 use chorale_core::{
     add_disjoint_range, anchored_scroll_top, batch_record_row_heights, cancel_edit,
     clear_active_cell, clear_range_selection, commit_edit, extend_range_to, fill_handle_targets,
-    frozen_left_columns, frozen_right_columns, move_active_cell, move_active_cell_end,
-    move_active_cell_first, move_active_cell_home, move_active_cell_last, move_active_cell_page,
-    move_active_cell_to_edge, next_editable_cell, paste_tsv_into_range, prev_editable_cell,
-    scrollable_columns, select_all as select_all_range, start_range_selection, theme_stylesheet,
-    to_clipboard_tsv, to_csv, visible_grouped_view, visible_view, visible_window,
+    frozen_left_columns, frozen_right_columns, group_selection_states, move_active_cell,
+    move_active_cell_end, move_active_cell_first, move_active_cell_home, move_active_cell_last,
+    move_active_cell_page, move_active_cell_to_edge, next_editable_cell, paste_tsv_into_range,
+    prev_editable_cell, scrollable_columns, select_all as select_all_range, start_range_selection,
+    theme_stylesheet, to_clipboard_tsv, to_csv, visible_grouped_view, visible_view, visible_window,
     visible_window_variable, ActiveCell, AggregatorKind, Alignment, AnchorInput, BadgeVariantMap,
     CellValue, ClipboardCopyEvent, ClipboardPasteEvent, ColumnDef, ColumnId, CommittedEdit,
-    CurrencyCode, EditorKind, FilterKind, FilterValue, GroupKey, GroupedPaginationMode, GroupedRow,
-    Labels, MeasuredRow, NavDirection, PaginationMode, RenderKind, RenderRow, RowId, SortAction,
-    SortDirection, SortState, TableState, Theme, VirtualWindow, THEME_ROOT_CLASS,
+    CurrencyCode, EditorKind, FilterKind, FilterValue, GroupKey, GroupSelectionState,
+    GroupedPaginationMode, GroupedRow, Labels, MeasuredRow, NavDirection, PaginationMode,
+    RenderKind, RenderRow, RowId, SortAction, SortDirection, SortState, TableState, Theme,
+    VirtualWindow, THEME_ROOT_CLASS,
 };
 use dioxus::prelude::*;
 
@@ -687,6 +688,23 @@ pub fn Table<TRow: Clone + PartialEq + 'static>(
         let _key = view_key.read();
         visible_grouped_view(&*sig.peek())
     });
+    // The "Select group" checkbox state of every group header, computed once
+    // per view or selection change (one pass over the rows) and looked up by
+    // each header. Asking every header for its own state re-ran the filter
+    // and sort pipeline once per header, so a table with thousands of rows in
+    // hundreds of groups never finished its first render. `use_reactive!`
+    // re-runs it when the `selection_enabled` prop changes.
+    let selection_key = use_memo(move || sig.read().selection.clone());
+    let group_selection = use_memo(use_reactive!(|selection_enabled| {
+        let _key = view_key.read();
+        let _selection = selection_key.read();
+        let s = sig.peek();
+        if selection_enabled && !s.grouping.is_empty() {
+            group_selection_states(&*s)
+        } else {
+            HashMap::new()
+        }
+    }));
 
     // Memo over just the page index so `use_effect` re-runs only on page
     // transitions, not on every state change. set_page resets
@@ -1059,6 +1077,7 @@ dioxus.send(parts.join('\n'));"
 
     let view_read = view.read();
     let grouped_view_read = grouped_view.read();
+    let group_selection_read = group_selection.read();
     let state = sig.read();
 
     // Compute effective column order: explicit order first, then any unlisted columns appended.
@@ -1982,7 +2001,7 @@ dioxus.send(parts.join('\n'));"
                                         }
                                     }
                                     for (offset, grouped_row) in grouped_view_read[start_idx..end_idx].iter().cloned().enumerate() {
-                                        {render_grouped_row(grouped_row, start_idx + offset, effective_col_count, selection_enabled, has_detail, handle, &group_header_class, &visible_cols, row_height, &widths, variable_row_height, &cell_renderers, &row_cell_renderers, &row_class, editing_target, editing_text, edit_error, &validate_edit, on_commit_edit, &sticky_body_css, &selection_set, active_cell, &range_cells, fill_focus_cell, fill_drag_active, fill_hover, on_row_click, &kb_id, group_header_renderer.as_ref(), is_virtualized_grouped, state.grouping.len() + 1, thead_rows)}
+                                        {render_grouped_row(grouped_row, start_idx + offset, effective_col_count, selection_enabled, has_detail, handle, &group_header_class, &visible_cols, row_height, &widths, variable_row_height, &cell_renderers, &row_cell_renderers, &row_class, editing_target, editing_text, edit_error, &validate_edit, on_commit_edit, &sticky_body_css, &selection_set, active_cell, &range_cells, fill_focus_cell, fill_drag_active, fill_hover, on_row_click, &kb_id, group_header_renderer.as_ref(), is_virtualized_grouped, state.grouping.len() + 1, thead_rows, &group_selection_read)}
                                     }
                                     if bottom_pad_px > 0.0 {
                                         tr {
@@ -4548,6 +4567,9 @@ fn render_grouped_row<TRow: Clone + PartialEq + 'static>(
     // Rows in the `<thead>` (1, or 2 with the filter row): body row `i` has
     // `aria-rowindex` `thead_rows + i + 1`.
     thead_rows: usize,
+    // Checkbox state of every group header, from `group_selection_states`
+    // (empty when selection is off). A key with no entry is `None`.
+    group_selection: &HashMap<GroupKey, GroupSelectionState>,
 ) -> Element {
     match grouped_row {
         GroupedRow::Header {
@@ -4557,25 +4579,32 @@ fn render_grouped_row<TRow: Clone + PartialEq + 'static>(
             row_count,
             is_collapsed,
             aggregates,
-        } => group_header_tr(
-            key,
-            label,
-            depth,
-            row_count,
-            is_collapsed,
-            aggregates,
-            row_index,
-            active_cell.is_some_and(|ac| ac.row_idx == row_index),
-            kb_id,
-            thead_rows + row_index + 1,
-            visible_cols,
-            cell_renderers,
-            effective_col_count,
-            selection_enabled,
-            handle,
-            group_header_class,
-            group_header_renderer.map(|r| (r, is_virtualized_grouped, row_height, kb_id)),
-        ),
+        } => {
+            let group_sel = group_selection
+                .get(&key)
+                .copied()
+                .unwrap_or(GroupSelectionState::None);
+            group_header_tr(
+                key,
+                label,
+                depth,
+                row_count,
+                is_collapsed,
+                aggregates,
+                row_index,
+                active_cell.is_some_and(|ac| ac.row_idx == row_index),
+                kb_id,
+                thead_rows + row_index + 1,
+                visible_cols,
+                cell_renderers,
+                effective_col_count,
+                selection_enabled,
+                handle,
+                group_header_class,
+                group_header_renderer.map(|r| (r, is_virtualized_grouped, row_height, kb_id)),
+                group_sel,
+            )
+        }
         GroupedRow::Data(row_id, row) => {
             let editing_col = editing_target
                 .filter(|t| t.row_id == row_id)
@@ -4725,6 +4754,9 @@ fn group_header_tr<TRow: Clone + PartialEq + 'static>(
     // `(renderer, virtualized, row_height, kb_id)`; `None` = default 0.2.3 markup.
     // `kb_id` is the DOM id of the table's keyboard container.
     host: Option<(&Callback<GroupHeaderContext, Element>, bool, f64, &str)>,
+    // This group's checkbox state, looked up by the caller in the table's
+    // one-pass `group_selection_states` map (never computed per header).
+    group_sel: GroupSelectionState,
 ) -> Element {
     let indent = depth * 16;
     let toggle_icon = if is_collapsed { "\u{25b6}" } else { "\u{25bc}" };
@@ -4734,13 +4766,8 @@ fn group_header_tr<TRow: Clone + PartialEq + 'static>(
     let extra_class = extra_class.to_owned();
     // Per-group select-all (#31): tri-state checkbox in the header's selection cell. The key
     // is moved into the collapse onclick below, so clone the pieces the checkbox needs first.
-    let group_sel = if selection_enabled {
-        handle.group_selection_state(&key)
-    } else {
-        chorale_core::GroupSelectionState::None
-    };
-    let group_all = matches!(group_sel, chorale_core::GroupSelectionState::All);
-    let group_partial = matches!(group_sel, chorale_core::GroupSelectionState::Partial);
+    let group_all = selection_enabled && matches!(group_sel, GroupSelectionState::All);
+    let group_partial = selection_enabled && matches!(group_sel, GroupSelectionState::Partial);
     let key_for_select = key.clone();
     // A DOM id to set the native `indeterminate` property (not an HTML attribute) via eval;
     // sanitized so the opaque GroupKey is a safe id/selector.

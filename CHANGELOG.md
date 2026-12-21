@@ -7,9 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.3.1] - 2026-12-15
+## [0.3.1] - 2026-12-21
 
-Fixes the table moving its own scroll offset after the user scrolls, in virtualized tables with variable row heights (#83). Both adapters now require `chorale-core` 0.3.1. No signature changed; `chorale-core` gains one function and two types.
+Fixes the table moving its own scroll offset after the user scrolls, in virtualized tables with variable row heights (#83), and a grouped table with selection that hung on large data. Both adapters now require `chorale-core` 0.3.1. No signature changed; `chorale-core` gains two functions and two types, and both adapter handles gain `group_selection_states()`.
 
 ### Fixed
 
@@ -17,10 +17,14 @@ Fixes the table moving its own scroll offset after the user scrolls, in virtuali
 - **A measurement is repeated after new heights are recorded.** Recording heights can move the drawn window, and the rows that enter above it are drawn before they are measured. The measurement trigger now includes the number of cached heights, so those rows are measured and corrected in the next pass. It ends once heights are stable (the 0.5 px threshold is unchanged).
 - **Grouped virtualized tables use measured row heights (#82, both adapters).** The grouped window and both spacers came from the fixed `row_height`, so with wrapped rows (62 px against a 40 px estimate) the content ran about 55 percent faster than the scroll and stepped each time a row crossed the top of the window. They now come from the same prefix sum over measured heights as a flat table. In Dioxus group header rows are measured too and keyboard reveal estimates grouped rows from measured heights. In Leptos the grouped window is measured when `variable_row_height` is on; without it nothing is measured and the window stays uniform.
 - **A jump never moves the scroller.** A first measurement or a jump to rows the previous window did not touch leaves `scrollTop` alone even when the cached heights of those rows are stale (a detail panel was toggled, rows were rewrapped).
+- **A grouped table with selection hung on large data.** Each group header's "Select group" checkbox asked `group_selection_state` for its own state, and every call re-ran the full filter and sort over all rows and then scanned them again. The work was the row count times the number of headers on every render, so a project with about 8,500 rows in a few hundred groups never finished its first render. Both adapters now compute every header's state in one pass per view or selection change and look each header up. A first render of 10,000 rows in 500 collapsed groups dropped from 502 pipeline passes worth of column accessor calls to 2 (the two view memos the table already had).
+- `group_selection_state` and `toggle_select_group` no longer sort: membership does not depend on the sort order, so each call is one pass over the rows instead of a sort plus a pass.
 
 ### Added
 
 - **New public API in `chorale-core`: `anchored_scroll_top`, `AnchorInput` and `MeasuredRow`.** A pure function (no DOM, no clock) that takes one `AnchorInput` (scroller offset, cached heights, measured rows and the estimate, plus optionally the sticky header height and the previous window) and returns the new offset. `AnchorInput` and `MeasuredRow` are `#[non_exhaustive]` and built with `AnchorInput::new(..).with_top_inset(..).with_previous_window(..)` and `MeasuredRow::new(height, top)`, so inputs can be added in a 0.3.x release without breaking callers. Both adapters call it. The rustdoc has a doctest example. Unit tests cover the 40 versus 62 px case, rows shorter than the estimate, a jump and a growing detail panel.
+- **`group_selection_states(state)` in `chorale-core`** returns the `GroupSelectionState` of every group at every grouping depth, from one pass over the rows. A key with no entry is `GroupSelectionState::None`. Each entry equals what `group_selection_state` returns for that key.
+- **`group_selection_states()` on the Dioxus and Leptos handles.** A host that shows a selection state in many group headers (for example from `group_header_renderer`) should call it once per render and look each header up, instead of calling `group_selection_state` per header.
 
 ### Known limits (not changed here)
 
